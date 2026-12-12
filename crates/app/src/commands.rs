@@ -297,6 +297,8 @@ pub enum Command {
     PeekSearchStep(i32),
     /// Enter in the search box: open the highlighted match.
     PeekSearchOpen,
+    LauncherScope(usize),
+    LauncherLocation,
     ApplyRulesNow,
     OpenSettings,
     OpenClipboardSettings,

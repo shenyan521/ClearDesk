@@ -375,6 +375,7 @@ pub struct SearchCatalogItem {
 }
 
 pub const SEARCH_CATALOG: &[SearchCatalogItem] = &[
+    SearchCatalogItem { page: Page::General, anchor: String::new(), title: "快捷搜索", keywords: "搜索条 搜索框 快捷键 双击 Ctrl Alt 空格 launcher search" },
     SearchCatalogItem { page: Page::General, anchor: String::new(), title: "Dock 模式", keywords: "dock mode 桌面 形态 模式" },
     SearchCatalogItem { page: Page::General, anchor: String::new(), title: "开机自启动", keywords: "autostart startup 开机 启动" },
     SearchCatalogItem { page: Page::General, anchor: String::new(), title: "界面语言", keywords: "language 语言 中文 英文 english" },
@@ -398,6 +399,9 @@ pub const SEARCH_CATALOG: &[SearchCatalogItem] = &[
 
 pub fn setting_bool(s: &Settings, path: &str) -> bool {
     match path {
+        "launcher.enabled" => s.launcher.enabled,
+        "launcher.doubleCtrl" => s.launcher.double_ctrl,
+        "launcher.commonFolders" => s.launcher.common_folders,
         "desktopDockMode" => s.desktop_dock_mode,
         "autostart" => s.autostart,
         "quickHide.enabled" => s.quick_hide.enabled,
@@ -438,6 +442,7 @@ pub fn setting_bool(s: &Settings, path: &str) -> bool {
 
 pub fn setting_str<'a>(s: &'a Settings, path: &str) -> &'a str {
     match path {
+        "launcher.theme" => &s.launcher.theme,
         "language" => s.language.tag(),
         "showDesktop" => match s.show_desktop {
             ShowDesktopSetting::KeepVisible => "keepVisible",
@@ -489,6 +494,8 @@ pub fn setting_str<'a>(s: &'a Settings, path: &str) -> &'a str {
 
 pub fn setting_i64(s: &Settings, path: &str) -> i64 {
     match path {
+        "launcher.width" => s.launcher.width as i64,
+        "launcher.rows" => s.launcher.rows as i64,
         "iconSize" => s.icon_size as i64,
         "dock.iconSize" => s.dock.icon_size as i64,
         "clipboard.maxHistory" => i64::from(s.clipboard.max_history),

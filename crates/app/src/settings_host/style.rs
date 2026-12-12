@@ -67,6 +67,7 @@ pub enum FenceSubTab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HotkeyTarget {
+    Launcher,
     Peek,
     Clipboard,
     ToolsCapture,

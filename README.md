@@ -2,7 +2,15 @@
 
 [下载 Windows x64 安装程序](https://github.com/shenyan521/ClearDesk/releases/latest/download/ClearDesk-0.01-windows-x64-setup.exe) · [版本记录](https://github.com/shenyan521/ClearDesk/releases)
 
-基于 Rust、Win32、Direct2D 与 DirectComposition 的 Windows 桌面工具，保留桌面整理、Dock、截图翻译与 OCR、剪贴板、外设电量五项功能。
+基于 Rust、Win32、Direct2D 与 DirectComposition 的 Windows 桌面工具，支持快捷搜索、桌面整理、Dock、截图翻译与 OCR、剪贴板和外设电量。
+
+## 快捷搜索
+
+按 **Alt + 空格** 或双击 **Ctrl** 呼出搜索条，输入文件名、拼音或首字母。按 Tab 切换全部、应用、文件夹、文档和图片，按 ↑ / ↓ 选择，Enter 打开，Ctrl + Enter 打开所在目录，Esc 关闭。
+
+在 **设置 → 常规 → 快捷搜索** 中录制组合键、关闭双击 Ctrl、选择宽度、每页条数和深浅色，或添加一个搜索目录。Alt + 空格会占用 Windows 窗口菜单快捷键，需要保留该菜单时请改键。
+
+默认搜索开始菜单、桌面、文档、下载和图片。每次打开时在后台读取目录，最多处理 10 万项，跳过隐藏、系统和重解析项。仅匹配名称，关闭后释放索引。
 
 ## 核心特性
 

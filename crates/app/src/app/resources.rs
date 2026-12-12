@@ -130,11 +130,13 @@ impl App {
     pub(super) fn record_media_shortcuts(&mut self, recording: bool) {
         if recording == self.resources.recording { return; }
         self.resources.recording = recording;
+        if recording { self.release_launcher(); }
         if recording {
             self.resources.capture.shortcuts(false);
             for (_, id) in self.resources.shortcuts.drain(..) { hotkey::unregister(self.control.hwnd(), id); }
         } else {
             self.restore_media_shortcuts();
+            self.sync_launcher();
         }
     }
 

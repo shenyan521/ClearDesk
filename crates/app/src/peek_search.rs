@@ -95,12 +95,16 @@ fn px(dip: f32, dpi: u32) -> i32 {
     (dip * pecofence_render::offscreen::dpi_scale(dpi)).round() as i32
 }
 
+#[cfg(test)]
 fn placement(work: RECT, dpi: u32, height: f32) -> Option<RECT> {
+    place(work,dpi,height,WIDTH)
+}
+fn place(work: RECT, dpi: u32, height: f32, width:f32) -> Option<RECT> {
     let (area_w, area_h) = (work.right - work.left, work.bottom - work.top);
     if area_w <= 0 || area_h <= 0 {
         return None;
     }
-    let (w, h) = (px(WIDTH, dpi).min(area_w), px(height, dpi).min(area_h));
+    let (w, h) = (px(width, dpi).min(area_w), px(height, dpi).min(area_h));
     let x = work.left + (area_w - w) / 2;
     // Keep the input in place as results expand beneath it.
     let y = (work.top + ((area_h - px(HEIGHT, dpi).min(area_h)) as f32 * TOP_FRACTION) as i32)
@@ -164,7 +168,14 @@ thread_local! {
     static CLASS: RefCell<Option<WindowClass>> = const { RefCell::new(None) };
 }
 
+const FILTER_H:f32 = 42.0;
+const FOOTER:f32 = 36.0;
 struct Session {
+    launcher: bool,
+    scope: usize,
+    status: &'static str,
+    width:f32,
+    limit:usize,
     // Destroy the child before its parent HWND.
     edit: edit::EditControl,
     window: Window,
@@ -194,8 +205,9 @@ impl Session {
         result_page(self.results.len(), self.selected, self.capacity)
     }
 
+    fn header(&self) -> f32 { HEIGHT + if self.launcher { FILTER_H } else { 0.0 } }
     fn height(&self) -> f32 {
-        HEIGHT
+        self.header() + if self.launcher { FOOTER } else { 0.0 }
             + if !self.searching {
                 0.0
             } else if self.results.is_empty() {
@@ -230,6 +242,12 @@ impl Session {
 }
 
 pub fn open(text: &str, queue: CommandQueue, dark: bool) {
+    open_box(text, queue, dark, false, WIDTH, LIMIT);
+}
+pub fn open_launcher(queue: CommandQueue, dark: bool, width:u32, rows:u32) {
+    open_box("", queue, dark, true, width.clamp(480,1000) as f32, rows.clamp(3,12) as usize);
+}
+fn open_box(text:&str,queue:CommandQueue,dark:bool,launcher:bool,width:f32,limit:usize) {
     close();
     CLASS.with(|c| {
         if c.borrow().is_none() {
@@ -241,7 +259,8 @@ pub fn open(text: &str, queue: CommandQueue, dark: bool) {
         return;
     };
     let dpi = monitor.dpi.max(96);
-    let Some(r) = placement(monitor.work_area, dpi, HEIGHT) else {
+    let initial = HEIGHT + if launcher { FILTER_H + FOOTER } else { 0.0 };
+    let Some(r) = place(monitor.work_area, dpi, initial, width) else {
         return;
     };
     let handler: MessageHandler = {
@@ -286,7 +305,7 @@ pub fn open(text: &str, queue: CommandQueue, dark: bool) {
                     let cur_h = s.height_tween.value_at(now);
                     let dy = px(s.slide_y.value_at(now), s.dpi);
                     let cur_rect = s.window.window_rect();
-                    let rect = placement(s.monitor.work_area, s.dpi, cur_h)
+                    let rect = place(s.monitor.work_area, s.dpi, cur_h, s.width)
                         .map(|mut r| {
                             r.top += dy;
                             r.bottom += dy;
@@ -322,7 +341,7 @@ pub fn open(text: &str, queue: CommandQueue, dark: bool) {
                     let Some(s) = a.as_mut() else {
                         return false;
                     };
-                    let top = px(HEIGHT + LIST_PAD, s.dpi);
+                    let top = px(s.header() + LIST_PAD, s.dpi);
                     let bottom = top + px(ROW * s.page().len() as f32, s.dpi);
                     let next = if s.searching && y >= top && y < bottom && !s.results.is_empty() {
                         let row = ((y - top) / px(ROW, s.dpi)) as usize;
@@ -423,7 +442,7 @@ pub fn open(text: &str, queue: CommandQueue, dark: bool) {
         palette.text,
         palette.background,
     );
-    ctl.set_placeholder("搜索");
+    ctl.set_placeholder(if launcher { "搜索应用、文件和文件夹" } else { "搜索" });
     ctl.set_bounds(
         input.left,
         input.top,
@@ -470,12 +489,13 @@ pub fn open(text: &str, queue: CommandQueue, dark: bool) {
             results: Vec::new(),
             selected: 0,
             hover: None,
-            capacity: LIMIT,
+            launcher, width, limit, scope: 0, status: "正在读取目录…",
+            capacity: limit,
             searching: false,
             animate,
             alpha_tween,
             slide_y,
-            height_tween: Tween::at(HEIGHT, now),
+            height_tween: Tween::at(initial, now),
             selected_tween: Tween::at(0.0, now),
             hover_fades: Fades::new(
                 Duration::from_millis(95),
@@ -531,8 +551,8 @@ fn relayout(hwnd: HWND, dpi: u32) {
         }
         let work = monitor.work_area;
         s.monitor = monitor;
-        let free = work.bottom - work.top - px(HEIGHT + LIST_PAD * 2.0, dpi);
-        s.capacity = ((free.max(0) / px(ROW, dpi)) as usize).min(LIMIT);
+        let free = work.bottom - work.top - px(s.header() + LIST_PAD * 2.0 + if s.launcher { FOOTER } else { 0.0 }, dpi);
+        s.capacity = ((free.max(0) / px(ROW, dpi)) as usize).min(s.limit);
         let now = Instant::now();
         let target_h = s.height();
         let d_h = s.dur(Duration::from_millis(220));
@@ -544,7 +564,7 @@ fn relayout(hwnd: HWND, dpi: u32) {
         }
         let dy = px(s.slide_y.value_at(now), dpi);
         s.sync_timer(hwnd, now);
-        placement(work, dpi, s.height_tween.value_at(now)).map(|mut r| {
+        place(work, dpi, s.height_tween.value_at(now), s.width).map(|mut r| {
             r.top += dy;
             r.bottom += dy;
             r
@@ -623,15 +643,27 @@ fn paint_box(hwnd: HWND) {
                 false,
             );
         }
+        if s.launcher {
+            for (index,label) in pecofence_core::launcher::TYPES.iter().enumerate() {
+                let x = 12.0 + 66.0 * index as f32;
+                let rect = [x,HEIGHT+7.0,x+60.0,HEIGHT+35.0];
+                if index == s.scope { c.rounded_card(rect,palette.selected,palette.selected_border,false,7.0); }
+                c.text_centered(rect,label,&s.small_font,if index==s.scope {palette.accent} else {palette.muted});
+            }
+            if w > 477.0 {
+                c.text_centered([w-140.0, HEIGHT, w-8.0, s.header()], s.status, &s.small_font, palette.muted);
+            }
+            c.card([14.0,s.header()-1.0,w-14.0,s.header()],palette.border,palette.border,false);
+        }
         if s.searching && s.results.is_empty() {
             c.text_centered(
-                [16.0, HEIGHT, w - 16.0, HEIGHT + EMPTY_H],
-                "无结果",
+                [16.0, s.header(), w - 16.0, s.header() + EMPTY_H],
+                if s.launcher && s.status=="正在搜索…" { "正在搜索…" } else if s.launcher && s.status=="搜索中…" { "正在读取更多文件…" } else { "无结果" },
                 &s.small_font,
                 palette.muted,
             );
         } else if s.searching {
-            let list_top = HEIGHT + LIST_PAD;
+            let list_top = s.header() + LIST_PAD;
             let page = s.page();
             let page_len = page.len();
             if page_len > 0 {
@@ -675,7 +707,11 @@ fn paint_box(hwnd: HWND) {
             for (row, index) in page.enumerate() {
                 let item = &s.results[index];
                 let y = list_top + row as f32 * ROW;
-                let glyph = if item.detail.contains("文件夹") || item.detail.contains("目录") {
+                let glyph = if item.detail.starts_with("图片  ·") {
+                    "\u{EB9F}"
+                } else if item.detail.starts_with("应用  ·") {
+                    "\u{ECAA}"
+                } else if item.detail.contains("文件夹") || item.detail.contains("目录") {
                     "\u{E8B7}"
                 } else {
                     "\u{E8A5}"
@@ -707,6 +743,10 @@ fn paint_box(hwnd: HWND) {
                 );
             }
         }
+        if s.launcher && h >= s.header() + FOOTER - 1.0 {
+            c.card([14.0,h-FOOTER,w-14.0,h-FOOTER+1.0],palette.border,palette.border,false);
+            c.text([20.0,h-FOOTER,w-12.0,h],"↑ ↓ 选择      Enter 打开      Ctrl+Enter 打开目录      Tab 筛选      Esc 关闭",&s.small_font,palette.muted,false);
+        }
         c.present();
     });
 }
@@ -728,7 +768,15 @@ fn click_at(x: i32, y: i32) {
             s.edit.focus();
             return;
         }
-        let top = px(HEIGHT + LIST_PAD, s.dpi);
+        if s.launcher && (px(HEIGHT,s.dpi)..px(s.header(),s.dpi)).contains(&y) {
+            let pos = x as f32 * 96.0 / s.dpi as f32 - 12.0;
+            if pos>=0.0 && pos<330.0 && pos%66.0<60.0 {
+                s.queue.push(Command::LauncherScope((pos/66.0) as usize));
+                s.edit.focus();
+            }
+            return;
+        }
+        let top = px(s.header() + LIST_PAD, s.dpi);
         let bottom = top + px(ROW * s.page().len() as f32, s.dpi);
         if !s.searching || x < px(10.0, s.dpi) || x >= w - px(10.0, s.dpi) || y < top || y >= bottom {
             return;
@@ -743,7 +791,10 @@ fn click_at(x: i32, y: i32) {
 }
 
 fn on_key(vk: u32) -> bool {
+    let launcher = ACTIVE.with(|a| a.try_borrow().is_ok_and(|s| s.as_ref().is_some_and(|s| s.launcher)));
     let command = match vk {
+        0x09 if launcher => Command::LauncherScope(usize::MAX),
+        0x0D if launcher && window::key_down(0x11) => Command::LauncherLocation,
         k if k == msg::VK_RETURN => Command::PeekSearchOpen,
         k if k == msg::VK_ESCAPE => Command::EndPeek("Esc pressed in the search box"),
         0x26 => Command::PeekSearchStep(-1),
@@ -774,6 +825,10 @@ pub fn append(text: &str) {
             s.edit.set_text(&(s.edit.text() + text));
         }
     });
+}
+
+pub fn set_scope(scope: usize, status: &'static str) {
+    ACTIVE.with(|a| if let Some(s)=a.borrow_mut().as_mut() { s.scope=scope; s.status=status; });
 }
 
 pub fn set_results(results: Vec<SearchResult>, selected: usize, searching: bool) {

@@ -3,7 +3,7 @@
 
 use crate::bindings::*;
 mod priority;
-pub use priority::RECORD_ID;
+pub use priority::{RECORD_ID, double_ctrl};
 
 /// Explicitly configured ClearDesk shortcuts take priority over external native registrations.
 /// Duplicate actions inside ClearDesk still fail. Keep `register` for availability probes.

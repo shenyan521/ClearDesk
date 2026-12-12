@@ -211,6 +211,17 @@ pub const GENERAL_SECTIONS: &[SectionSpec] = &[
         ],
     },
     SectionSpec {
+        title: "快捷搜索",
+        rows: &[
+            RowSpec::toggle("launcher.enabled", "启用快捷搜索", true),
+            RowSpec::toggle("launcher.doubleCtrl", "双击 Ctrl 呼出", true),
+            RowSpec::toggle("launcher.commonFolders", "搜索文档、下载和图片", true),
+            RowSpec::int_combo("launcher.width", "搜索条宽度", &[(520,"紧凑 · 520"),(680,"标准 · 680"),(840,"宽屏 · 840")], 680.0),
+            RowSpec::int_combo("launcher.rows", "每页结果", &[(4,"4 条"),(6,"6 条"),(8,"8 条"),(10,"10 条")], 6.0),
+            RowSpec::combo("launcher.theme", "搜索条外观", &[("auto","跟随应用"),("light","浅色"),("dark","深色")], "auto"),
+        ],
+    },
+    SectionSpec {
         title: "收起与标签",
         rows: &[
             RowSpec::toggle("rollUp.hoverPeek", "悬停展开", true),

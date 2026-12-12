@@ -11,6 +11,7 @@ pub mod grid;
 pub mod hotkey;
 pub mod i18n;
 pub mod icon_store;
+pub mod launcher;
 pub mod model;
 pub mod native_scope;
 pub mod ownership;

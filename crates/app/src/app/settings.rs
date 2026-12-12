@@ -748,6 +748,28 @@ impl App {
                         }
                     }
                 }
+                Some("launcherFolder") => {
+                    let owner = self.settings.as_ref().map(|h| h.hwnd());
+                    match pecofence_platform::filedialog::pick_folder(owner, "选择要搜索的文件夹") {
+                        Ok(Some(path)) => {
+                            let mut new = self.state.config.settings.clone();
+                            new.launcher.folder = path.to_string_lossy().into_owned();
+                            self.apply_settings(new);
+                        }
+                        Ok(None) => {}
+                        Err(_) => self.settings_error("无法打开文件夹选择窗口"),
+                    }
+                }
+                Some("setLauncherHotkey") => {
+                    self.record_settings_hotkey(false);
+                    let mut new = self.state.config.settings.clone();
+                    let key = Hotkey::new(v["mods"].as_u64().unwrap_or(0) as u32, v["vk"].as_u64().unwrap_or(0) as u32);
+                    new.launcher.hotkey = key.to_string();
+                    let mut check = new.launcher.clone();
+                    check.enabled = true;
+                    if let Err(error) = check.shortcut() { self.settings_error(error); }
+                    else { self.apply_settings(new); }
+                }
                 Some("setPeekHotkey") => {
                     let number = |key: &str| v.get(key).and_then(|n| n.as_u64()).unwrap_or(0);
                     self.set_peek_hotkey_from_page(number("mods") as u32, number("vk") as u32);
@@ -1068,6 +1090,14 @@ impl App {
     /// Applies a full settings object from the page, reacting to what changed.
     pub(super) fn apply_settings(&mut self, mut new: pecofence_core::Settings) {
         let old = self.state.config.settings.clone();
+        if new.launcher != old.launcher {
+            if let Err(error) = self.configure_launcher(&new.launcher) {
+                self.settings_error(&error);
+                new.launcher = old.launcher.clone();
+            } else {
+                self.close_launcher();
+            }
+        }
         if new.tools != old.tools || new.clipboard != old.clipboard {
             let result = (|| {
                 let mut peek = Vec::new();

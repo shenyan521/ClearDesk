@@ -12,7 +12,7 @@ struct ParsedTerm {
 }
 
 impl QueryMatcher {
-    fn new(query: &str) -> Self {
+    pub(crate) fn new(query: &str) -> Self {
         let terms = query
             .split_whitespace()
             .map(|term| {
@@ -45,7 +45,7 @@ impl QueryMatcher {
         self.matches_with_scratch(text, &mut lower_buf)
     }
 
-    fn matches_with_scratch(&self, text: &str, lower_buf: &mut String) -> bool {
+    pub(crate) fn matches_with_scratch(&self, text: &str, lower_buf: &mut String) -> bool {
         if self.terms.is_empty() {
             return true;
         }

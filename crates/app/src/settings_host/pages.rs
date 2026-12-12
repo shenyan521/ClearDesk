@@ -75,7 +75,28 @@ fn draw_general_page(
     w: f32,
 ) -> f32 {
     for (idx, sec) in sections_for(Page::General).iter().enumerate() {
-        if idx == 2 {
+        if sec.rows.first().is_some_and(|r| r.path == "launcher.enabled") {
+            y = draw_section_card(c, state, sec, None, anim, now, x0, y, w) - SECTION_GAP + 6.0;
+            let search = &state.settings.launcher;
+            c.draw_card([x0,y,x0+w,y+ROW_H*2.0], CARD_RADIUS, 0.0);
+            c.text([x0+14.0,y,x0+110.0,y+ROW_H],"呼出快捷键",&c.fonts.body,c.pal.text);
+            c.draw_hotkey_pill([x0+114.0,y+7.0,x0+w-146.0,y+37.0],
+                &format_hotkey_label(&search.hotkey,"未设置"),ui.recording_hotkey==Some(HotkeyTarget::Launcher),false,
+                HitId::HotkeyRecord(HotkeyTarget::Launcher),anim,now);
+            for (op,label,right) in [("reset","默认",80.0),("clear","清除",14.0)] {
+                c.draw_button([x0+w-right-60.0,y+7.0,x0+w-right,y+37.0],label,BtnVariant::Secondary,
+                    Some(HitId::HotkeyAction(HotkeyTarget::Launcher,op)),false,anim,now);
+            }
+            y+=ROW_H;
+            c.line([x0+14.0,y],[x0+w-14.0,y],c.pal.divider,1.0);
+            let folder=if search.folder.is_empty(){"附加搜索目录"}else{&search.folder};
+            c.text([x0+14.0,y,x0+w-166.0,y+ROW_H],folder,&c.fonts.body,c.pal.text);
+            c.draw_button([x0+w-158.0,y+7.0,x0+w-80.0,y+37.0],"选择目录",BtnVariant::Secondary,
+                Some(HitId::HotkeyAction(HotkeyTarget::Launcher,"folder")),false,anim,now);
+            c.draw_button([x0+w-74.0,y+7.0,x0+w-14.0,y+37.0],"移除",BtnVariant::Secondary,
+                Some(HitId::HotkeyAction(HotkeyTarget::Launcher,"remove")),search.folder.is_empty(),anim,now);
+            y+=ROW_H+SECTION_GAP;
+        } else if idx == 2 {
             y = draw_peek_section(c, state, ui, sec, anim, now, x0, y, w);
         } else {
             y = draw_section_card(c, state, sec, None, anim, now, x0, y, w);

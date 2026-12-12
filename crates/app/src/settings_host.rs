@@ -248,7 +248,7 @@ impl HostState {
             HotkeyTarget::Peek => {
                 self.send(json!({ "type": "action", "name": "peekHotkeyRecording", "on": true }));
             }
-            HotkeyTarget::Clipboard => {
+            HotkeyTarget::Launcher | HotkeyTarget::Clipboard => {
                 self.send(json!({ "type": "action", "name": "clipboardHotkeyRecording", "on": true }));
             }
             HotkeyTarget::ToolsCapture => {
@@ -266,7 +266,7 @@ impl HostState {
             HotkeyTarget::Peek => {
                 self.send(json!({ "type": "action", "name": "peekHotkeyRecording", "on": false }));
             }
-            HotkeyTarget::Clipboard => {
+            HotkeyTarget::Launcher | HotkeyTarget::Clipboard => {
                 self.send(json!({ "type": "action", "name": "clipboardHotkeyRecording", "on": false }));
             }
             HotkeyTarget::ToolsCapture => {
@@ -804,6 +804,16 @@ impl HostState {
             HitId::FenceAction(act, fid) => self.handle_fence_action(&act, &fid),
             HitId::HotkeyRecord(slot) => self.begin_hotkey_recording(slot),
             HitId::HotkeyAction(slot, op) => match (slot, op) {
+                (HotkeyTarget::Launcher, op) => {
+                    self.cancel_hotkey_recording();
+                    match op {
+                        "folder" => self.send(json!({"type":"action","name":"launcherFolder"})),
+                        "remove" => self.send(json!({"type":"setSetting","path":"launcher.folder","value":""})),
+                        "reset" => self.send(json!({"type":"setSetting","path":"launcher.hotkey","value":"Alt+Space"})),
+                        "clear" => self.send(json!({"type":"setSetting","path":"launcher.hotkey","value":""})),
+                        _ => {}
+                    }
+                }
                 (HotkeyTarget::Peek, "clear") => {
                     self.send(json!({ "type": "action", "name": "clearPeekHotkey" }));
                 }
@@ -1247,6 +1257,9 @@ impl HostState {
                         return;
                     }
                     match slot {
+                        HotkeyTarget::Launcher => {
+                            self.send(json!({ "type": "action", "name": "setLauncherHotkey", "mods": mods, "vk": vk }));
+                        }
                         HotkeyTarget::Peek => {
                             self.send(json!({ "type": "action", "name": "peekHotkeyRecording", "on": false }));
                             self.send(json!({ "type": "action", "name": "setPeekHotkey", "mods": mods, "vk": vk }));

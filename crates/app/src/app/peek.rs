@@ -255,6 +255,7 @@ impl App {
 
     /// Peek: fences float above everything (over a dimmer) until ended.
     pub(super) fn toggle_peek(&mut self) {
+        self.close_launcher();
         if let Some(p) = self.peek.as_mut() {
             let now = Instant::now();
             if p.is_closing() {
@@ -340,6 +341,8 @@ impl App {
     /// fences included. The highlighted match stays if it still matches, else the first one
     /// (fences in reading order: left to right, then top down; tabs in strip order).
     pub(super) fn update_peek_search(&mut self) {
+        if let Some(search) = self.launcher.session.as_mut() { search.update(None); return; }
+        if self.peek.is_none() { return; }
         let query = crate::peek_search::query()
             .map(|q| q.trim().to_lowercase())
             .unwrap_or_default();
@@ -371,6 +374,7 @@ impl App {
 
     /// Up / Down in the search box: the previous / next match, wrapping around.
     pub(super) fn step_peek_search(&mut self, step: i32) {
+        if let Some(search) = self.launcher.session.as_mut() { search.step(step); return; }
         let n = self.peek_hits.len() as i32;
         if n == 0 {
             return;
@@ -381,6 +385,7 @@ impl App {
 
     /// Enter in the search box: open the highlighted match and end the Peek.
     pub(super) fn open_peek_hit(&mut self) {
+        if self.launcher.session.is_some() { self.launch_result(false); return; }
         let Some(&(_, tab, item)) = self.peek_hits.get(self.peek_hit) else {
             return;
         };
@@ -471,6 +476,7 @@ impl App {
     /// stay in the topmost band, then `end_peek_now` runs from the frame tick. Repeated calls
     /// during the fade are no-ops. `reason` (a fixed text) goes to the log.
     pub(super) fn end_peek(&mut self, reason: &'static str) {
+        if self.launcher.session.is_some() { self.close_launcher(); return; }
         let now = Instant::now();
         let Some(p) = self.peek.as_mut() else {
             return;
@@ -495,6 +501,7 @@ impl App {
 
     /// Ends the peek at once (layout rebuilds, config swaps, shutdown).
     pub(super) fn end_peek_now(&mut self) {
+        self.close_launcher();
         if self.peek.is_none() {
             return;
         }

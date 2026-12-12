@@ -26,10 +26,14 @@ struct Binding {
 struct State {
     bindings: Vec<Binding>,
     recorder: Option<(usize, usize)>,
+    tap: CtrlTap,
+    search: Option<(usize, i32)>,
 }
 static STATE: Mutex<State> = Mutex::new(State {
     bindings: Vec::new(),
     recorder: None,
+    tap: CtrlTap { pressed: None, released: None },
+    search: None,
 });
 static THREAD: AtomicBool = AtomicBool::new(false);
 static THREAD_ID: AtomicU32 = AtomicU32::new(0);
@@ -347,6 +351,16 @@ fn handle_keyboard(code: i32, w: usize, l: isize) -> isize {
             let modifier = m.feed(k.vkCode, down);
             (m.bits(), modifier)
         });
+        if k.flags & LLKHF_INJECTED == 0 {
+            let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((target, id)) = state.search {
+                if state.recorder.is_some() || mods & !2 != 0 {
+                    state.tap = CtrlTap::default();
+                } else if state.tap.feed(k.vkCode, down, k.time) {
+                    PostMessageW(target as HWND, WM_HOTKEY, id as usize, 0);
+                }
+            }
+        }
         let mut capture_key = false;
         let target = if down && !modifier {
             let (is_watched, recorder) = {
@@ -577,4 +591,53 @@ mod tests {
             UnregisterHotKey(std::ptr::null_mut(), 971);
         }
     }
+}
+
+/// Observe only isolated Ctrl taps. Do not consume the user's modifier events.
+#[derive(Default)]
+struct CtrlTap {
+    pressed: Option<(u32, u32)>,
+    released: Option<u32>,
+}
+impl CtrlTap {
+    fn feed(&mut self, vk: u32, down: bool, time: u32) -> bool {
+        if !matches!(vk, 0x11 | 0xa2 | 0xa3) {
+            *self = Self::default();
+        } else if down {
+            if self.pressed.is_none() {
+                self.pressed = Some((vk, time));
+            } else if self.pressed.is_some_and(|(key, _)| key != vk) {
+                *self = Self::default();
+            }
+        } else if let Some((key, start)) = self.pressed.take()
+            && key == vk && time.wrapping_sub(start) <= 240 {
+            if self.released.take().is_some_and(|last| time.wrapping_sub(last) <= 380) {
+                return true;
+            }
+            self.released = Some(time);
+        } else {
+            self.released = None;
+        }
+        false
+    }
+}
+
+pub fn double_ctrl(target: Option<(usize, i32)>) -> bool {
+    if target.is_some() && !start() { return false; }
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    state.search = target;
+    state.tap = CtrlTap::default();
+    true
+}
+
+#[test]
+fn isolated_ctrl_taps_exclude_chords_holds_and_repeats() {
+    let mut t = CtrlTap::default();
+    let mut press = |vk, time| { assert!(!t.feed(vk,true,time)); t.feed(vk,false,time+40) };
+    assert!(!press(0xa2,10)); assert!(press(0xa3,190));
+    assert!(!press(0xa2,250)); assert!(!press(0xa2,700));
+    assert!(!t.feed(0xa2,true,810)); assert!(!t.feed(67,true,830));
+    assert!(!t.feed(0xa2,false,860)); assert!(!t.feed(0xa2,true,900));
+    assert!(!t.feed(0xa2,true,940)); assert!(!t.feed(0xa2,false,1300));
+    assert!(!t.feed(0xa2,true,1350)); assert!(!t.feed(0xa2,false,1400));
 }

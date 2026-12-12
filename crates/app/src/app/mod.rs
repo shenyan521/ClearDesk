@@ -61,6 +61,7 @@ mod menus;
 mod motion;
 mod ownership_service;
 mod peek;
+mod launcher;
 mod portals;
 mod push;
 mod capture;
@@ -200,6 +201,7 @@ pub struct Args {
 pub struct App {
     clipboard_panel: Option<cleardesk_clipboard::ClipboardHandle>,
     resources: resources::Resources,
+    launcher: launcher::Launcher,
     widgets: widgets::WidgetsRuntime,
     native_hook: Option<pecofence_platform::input_hook::Hook>,
     native_spacing: [i32; 2],
@@ -569,6 +571,12 @@ impl App {
                             }
                             Some(0)
                         }
+                        msg::WM_HOTKEY if matches!(wparam as i32, launcher::KEY | launcher::TAP) => {
+                            if let Ok(mut guard) = cell.try_borrow_mut() && let Some(app) = guard.as_mut() {
+                                app.toggle_launcher();
+                            }
+                            Some(0)
+                        }
                         msg::WM_HOTKEY if wparam as i32 == HOTKEY_PEEK => {
                             if let Ok(mut guard) = cell.try_borrow_mut()
                                 && let Some(app) = guard.as_mut()
@@ -598,6 +606,13 @@ impl App {
                         }
                         msg::WM_TIMER => {
                             match wparam {
+                                launcher::TIMER => {
+                                    if let Ok(mut guard) = cell.try_borrow_mut()
+                                        && let Some(app) = guard.as_mut()
+                                        && let Some(search) = app.launcher.session.as_mut() {
+                                        search.poll();
+                                    }
+                                }
                                 TIMER_OWNERSHIP => {
                                     if let Ok(mut guard) = cell.try_borrow_mut()
                                         && let Some(app) = guard.as_mut()
@@ -1254,6 +1269,7 @@ impl App {
         let mut app = App {
             clipboard_panel: None,
             resources: resources::Resources::default(),
+            launcher: Default::default(),
             widgets: widgets::WidgetsRuntime::default(),
             native_hook,
             native_spacing: [104, 109],
@@ -1331,6 +1347,7 @@ impl App {
         };
         app.sync_peek_hotkey();
         app.restore_media_shortcuts();
+        app.sync_launcher();
         if let Some(moved) = &app.state.unreadable_moved_to
             && let Some(t) = &app.tray
         {
@@ -1928,6 +1945,10 @@ impl App {
             Command::TogglePeek => self.toggle_peek(),
             Command::EndPeek(reason) => self.end_peek(reason),
             Command::PeekSearchType(text) => self.peek_search_type(&text),
+            Command::LauncherScope(kind) => {
+                if let Some(search) = self.launcher.session.as_mut() { search.update(Some(kind)); }
+            }
+            Command::LauncherLocation => self.launch_result(true),
             Command::PeekSearchChanged => self.update_peek_search(),
             Command::PeekSearchStep(step) => self.step_peek_search(step),
             Command::PeekSearchOpen => self.open_peek_hit(),
@@ -2056,6 +2077,8 @@ impl App {
     }
 
     pub fn shutdown(&mut self) {
+        self.close_launcher();
+        self.release_launcher();
         window::kill_timer(self.control.hwnd(), TIMER_OWNERSHIP);
         self.stop_native_ownership();
         self.shutdown_widgets();

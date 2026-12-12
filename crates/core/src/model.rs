@@ -108,6 +108,8 @@ pub fn background_alpha(transparency: u8) -> f32 {
 pub struct Settings {
     #[serde(default)]
     pub tools: crate::tools::CaptureSettings,
+    #[serde(default)]
+    pub launcher: crate::launcher::LauncherSettings,
     /// Switch presentation without changing fences, membership or saved geometry.
     #[serde(default)]
     pub desktop_dock_mode: bool,
@@ -250,6 +252,7 @@ impl Default for Settings {
         Self {
             clipboard: crate::clipboard::ClipboardSettings::default(),
             tools: crate::tools::CaptureSettings::default(),
+            launcher: Default::default(),
             desktop_dock_mode: false,
             dock: crate::dock::DockSettings::default(),
             widgets: crate::widgets::WidgetSettings::default(),
