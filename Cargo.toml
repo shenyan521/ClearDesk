@@ -1,0 +1,136 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/clipboard",
+    "crates/core",
+    "crates/platform",
+    "crates/render",
+    "crates/app",
+    "crates/ipc",
+    "crates/cli",
+    "crates/mcp",
+    "tools/bindgen",
+    "third_party/clipboardx/crates/clipboardx-model",
+    "third_party/clipboardx/crates/clipboardx-storage",
+    "third_party/clipboardx/crates/clipboardx-core",
+    "third_party/clipboardx/crates/clipboardx-platform",
+    "third_party/clipboardx/crates/clipboardx-ocr",
+    "third_party/clipboardx/crates/clipboardx-app",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.99"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+windows-core = "0.100"
+windows-numerics = "0.100"
+windows-window = "0.100"
+windows-canvas = { version = "0.100", features = ["composition"] }
+windows-composition = { version = "0.100", features = ["system"] }
+windows-bindgen = "0.100"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+clap = { version = "4", features = ["derive", "wrap_help"] }
+schemars = { version = "1", features = ["uuid1"] }
+
+# Integrated local clipboard crates and trimmed zero-network dependencies.
+clipboardx-model = { path = "third_party/clipboardx/crates/clipboardx-model" }
+clipboardx-storage = { path = "third_party/clipboardx/crates/clipboardx-storage" }
+clipboardx-core = { path = "third_party/clipboardx/crates/clipboardx-core" }
+clipboardx-platform = { path = "third_party/clipboardx/crates/clipboardx-platform" }
+clipboardx-ocr = { path = "third_party/clipboardx/crates/clipboardx-ocr" }
+clipboardx-app = { path = "third_party/clipboardx/crates/clipboardx-app" }
+gpui-kit = { version = "0.10.0" }
+rusqlite = { version = "0.43.0", default-features = false, features = [
+    "cache",
+    "libsqlite3-sys",
+    "in_gecko",
+    "serde_json",
+] }
+sqlite3mc-src = "207.1.0"
+cc = "1"
+chacha20poly1305 = "0.11.0"
+argon2 = "0.6.0"
+hkdf = "0.13.0"
+sha2 = "0.11.1"
+zeroize = { version = "1.9.2", features = ["derive"] }
+rand = "0.10.4"
+hex = "0.4.3"
+image = { version = "0.25.10", default-features = false, features = [
+    "png",
+    "jpeg",
+    "webp",
+] }
+keyring = "4.2.0"
+clipboard-rs = "0.3.5"
+enigo = "0.6.1"
+windows = { version = "0.62.2", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+nucleo-matcher = "0.3.1"
+pinyin = "0.11.0"
+regex = "1"
+thiserror = "2.0.21"
+toml = "1.2.2"
+rust-i18n = "4.2.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "allow"
+too_many_arguments = "allow"
+manual_range_contains = "allow"
+type_complexity = "allow"
+collapsible_if = "allow"
+len_without_is_empty = "allow"
+manual_slice_size_calculation = "allow"
+manual_div_ceil = "allow"
+
+# Vendored compatibility crates kept locally for the native Windows build.
+# Local patches add the Composition accessors and locale support required by ClearDesk.
+# gpui-pre-windows is configured for WARP and controlled shutdown in the embedded host.
+# Remove these patches only when the local build no longer needs them.
+# gpui-pre-windows: vendored 0.3.12 patched to default to WARP (avoiding 200+ MB GPU driver
+# DLL/commit bloat when embedded inside ClearDesk), disable `image/rayon`, and post WM_QUIT
+# rather than calling `process::exit(0)` on WM_ENDSESSION.
+[patch.crates-io]
+windows-composition = { path = "vendor/windows-composition" }
+windows-canvas = { path = "vendor/windows-canvas" }
+gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+# Symbols stay in the .pdb next to the exe (not shipped) so a crash offset from WER or
+# platform::crashlog can be symbolized after the fact; the exe itself carries no debug info.
+strip = false
+debug = "line-tables-only"
+
+[profile.dev]
+opt-level = 1

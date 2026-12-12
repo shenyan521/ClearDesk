@@ -1,0 +1,706 @@
+#include "pch.h"
+#include <include/Ling.h>
+#include "CapVideo.h"
+#include "WinCap.h"
+#include "MagLens.h"
+#include "LensSceneTap.h"
+#include "CutMask.h"
+#include "../Tool/ToolVideo.h"
+#include "../App.h"
+#include "../Setting.h"
+#include "../Lang.h"
+#include "../Util.h"
+// VideoMp4.hpp / VideoGif.hpp 里用的是裸 ComPtr，本项目的 pch 没有这条 using，
+// 在包含它们之前补上，头文件本身保持原样。
+using namespace Microsoft::WRL;
+#include "VideoMp4.hpp"
+#include "VideoGif.hpp"
+#include <algorithm>
+#include <vector>
+#include <mftransform.h>   // MFTEnumEx：探测本机有没有 H.265 编码器
+
+namespace {
+    // 录制临时文件名直接用「视频文件名格式」的末段。
+    // 录完点 ✓ 是把**这个临时文件**放进剪贴板，聊天软件会原样带上文件名 ——
+    // 以前固定叫 temp.mp4 / temp.gif，粘贴出去就是 "temp"；现在和设置里看到的名字一致。
+    std::wstring recordTempPath(const std::wstring& ext)
+    {
+        auto* st = Setting::get();
+        std::wstring name = Util::previewFileName(
+            st->getVideoRecordFormat(), Setting::defaultVideoRecordFormat(), L"");
+        if (auto slash = name.find_last_of(L'/'); slash != std::wstring::npos)
+            name = name.substr(slash + 1);
+        // 格式模板是用户可编辑的：把文件名里不允许的字符换成下划线
+        for (auto& c : name) {
+            if (c == L'\\' || c == L':' || c == L'*' || c == L'?' || c == L'"'
+                || c == L'<' || c == L'>' || c == L'|' || c < 0x20) c = L'_';
+        }
+        while (!name.empty() && (name.back() == L' ' || name.back() == L'.')) name.pop_back();
+        if (name.empty()) name = L"SnowAir";
+        // 录制中的半成品放系统临时目录：它不该出现在用户的配置/数据目录里，
+        // 只有按 ✓ 存文件或复制时才复制到「录屏文件路径」
+        std::filesystem::path dir;
+        wchar_t tmp[MAX_PATH]{};
+        if (GetTempPathW(MAX_PATH, tmp) > 0) dir = tmp;
+        else dir = st->getDataPath();
+        return (dir / (name + L"." + ext)).wstring();
+    }
+
+    // MP4 录制失败以前是静默 return，用户那边就是"录完什么都没有"，连缓存文件都不生成。
+    // 失败原因基本都在对方机器上（混合显卡笔记本把进程放在独显上跑，桌面复制就不成立），
+    // 实测让用户在系统图形设置里给本程序选"节能"（把进程放回核显）能解决，
+    // 所以不去区分错误码了，统一给这一句最有用的话。
+    // 录制界面的窗口是 WS_EX_TOPMOST 的，弹框得跟上，不然会被压在后面看不见
+    void showRecordError(const std::wstring& text, const std::wstring& title)
+    {
+        MessageBoxW(nullptr, text.data(), title.data(), MB_OK | MB_ICONERROR | MB_TOPMOST | MB_SETFOREGROUND);
+    }
+
+    // 可能管着录制区域那块屏的 (适配器, 输出) 组合
+    struct DupTarget
+    {
+        CComPtr<IDXGIAdapter1> ad;
+        UINT output{ 0 };
+        RECT mon{}; //这块屏在虚拟桌面里的位置
+    };
+
+    // 按 DXGI 枚举顺序收集所有报告了 rect 所在那块屏的 (适配器, 输出)。
+    // 原来 dp.ad / dp.nOutput 全是 0，意思是"默认适配器的第 0 个输出"：双显卡笔记本上
+    // 默认适配器可能是独显而内屏挂在核显上，独显的 EnumOutputs(0) 直接失败；
+    // 多显示器时也永远只录得到枚举出来的第一块屏。
+    // 收成一个列表而不是直接挑一个，是因为混合显卡笔记本上独显和核显会同时报告同一块屏，
+    // 而 DuplicateOutput 只在真正拥有这块屏的那个适配器上成立，另一个返回
+    // DXGI_ERROR_UNSUPPORTED(0x887A0004) —— 光看 desc 分不出来，只能一个个试
+    void collectDupTargets(const RECT& rect, std::vector<DupTarget>& targets)
+    {
+        HMONITOR hMon = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+        if (!hMon) return;
+        CComPtr<IDXGIFactory1> factory;
+        if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&factory)) || !factory) return;
+        for (UINT i = 0;; ++i) {
+            CComPtr<IDXGIAdapter1> ad;
+            if (FAILED(factory->EnumAdapters1(i, &ad)) || !ad) break;
+            for (UINT j = 0;; ++j) {
+                CComPtr<IDXGIOutput> output;
+                if (FAILED(ad->EnumOutputs(j, &output)) || !output) break;
+                DXGI_OUTPUT_DESC desc{};
+                if (FAILED(output->GetDesc(&desc)) || desc.Monitor != hMon) continue;
+                targets.push_back({ ad, j, desc.DesktopCoordinates });
+            }
+        }
+    }
+
+    // 把桌面坐标的录制区域换算成某块屏的局部坐标 —— DesktopCapture 的裁剪是相对复制出来
+    // 那张纹理算的，纹理原点是这块屏的左上角，不是虚拟桌面的原点。
+    // 宽高的对齐要求见 startMp4 里的注释，平移之后得重新对一遍
+    RECT toLocalRect(const RECT& rect, const RECT& mon)
+    {
+        long l = std::max(rect.left, mon.left) - mon.left;
+        long t = std::max(rect.top, mon.top) - mon.top;
+        long r = std::min(rect.right, mon.right) - mon.left;
+        long b = std::min(rect.bottom, mon.bottom) - mon.top;
+        l = (l + 3) & ~3l;
+        t = (t + 1) & ~1l;
+        return { l, t, l + std::max(4l, (r - l) & ~3l), t + std::max(2l, (b - t) & ~1l) };
+    }
+}
+
+CapVideo::CapVideo(WinCap* win) : win(win)
+{
+	// 开录前不穿透：还要能拖/缩放选区；真正 startMp4/Gif 时再让出鼠标
+}
+
+CapVideo::~CapVideo()
+{
+}
+
+void CapVideo::makeTool()
+{
+    tool = std::make_unique<ToolVideo>(win);
+    layoutTool();
+    tool->createNativeWindow(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, WS_POPUP);
+    // 挂到宿主下并抬到最前，避免被全屏遮罩盖住（开录前不穿透）
+    SetWindowLongPtr(tool->hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(win->hwnd));
+    layoutTool();
+    SetWindowPos(tool->hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    // 「录制时隐藏工具栏」= 把工具栏排除在录制画面之外（录制画面里看不到它），不是把工具栏藏起来
+    if (Setting::get()->getHideToolbarInRecord()) App::excludeFromCapture(tool->hwnd);
+}
+
+void CapVideo::layoutTool()
+{
+    if (tool) win->layoutTool(tool.get());
+}
+
+void CapVideo::setToolVisible(bool visible)
+{
+	if (!tool || !tool->hwnd) return;
+	if (visible) {
+		layoutTool();
+		tool->show();
+	}
+	else {
+		tool->hide();
+	}
+}
+
+void CapVideo::dispose()
+{
+    discard();
+    if (tool) tool->close();
+}
+
+void CapVideo::discard()
+{
+    // stop() 会把参数置空，重复调用返回空串（dispose 再进来也安全）
+    // userAbort = true：用户主动放弃，收尾阶段的失败不该再弹「录屏失败」
+    const std::wstring path = stop(true, true);
+    if (!path.empty()) DeleteFileW(path.c_str());
+}
+
+bool CapVideo::isRecording() const
+{
+    return mp4Param || gifParam;
+}
+
+void CapVideo::setPaused(bool on)
+{
+	paused = on;
+	if (mp4Param) mp4Param->Pause = on;
+	if (gifParam) gifParam->isPaused = on;
+	// 暂停时不采帧，预览镜头不能继续拿着暂停前那一刻的旧画面：
+	// 先摘掉取景源，镜头回落到抓屏兜底；恢复后下一帧采集再自动接回来。
+	if (lensTap_) lensTap_->setLive(!on);
+}
+
+void CapVideo::setCursorZoom(float scale)
+{
+	// 上限与 UI 侧的 clickZoomScale 一致，避免异常值把光标画得过大
+	const float v = std::clamp(scale, 1.f, 1.8f);
+	if (mp4Param) mp4Param->CursorZoom.store(v, std::memory_order_relaxed);
+	if (gifParam) gifParam->cursorZoom.store(v, std::memory_order_relaxed);
+}
+
+void CapVideo::setCursorHidden(bool hidden)
+{
+	if (mp4Param) mp4Param->CursorHidden.store(hidden, std::memory_order_relaxed);
+	if (gifParam) gifParam->cursorHidden.store(hidden, std::memory_order_relaxed);
+}
+
+void CapVideo::setLocalMagnifier(bool on)
+{
+	if (mp4Param) mp4Param->LocalMagnifierOn.store(on, std::memory_order_relaxed);
+	if (gifParam) gifParam->localMagnifierOn.store(on, std::memory_order_relaxed);
+}
+
+void CapVideo::setLocalMagnifierZoom(float zoom)
+{
+	const float z = std::clamp(zoom, 1.2f, 4.f);
+	if (mp4Param) mp4Param->LocalMagnifierZoom.store(z, std::memory_order_relaxed);
+	if (gifParam) gifParam->localMagnifierZoom.store(z, std::memory_order_relaxed);
+}
+
+void CapVideo::syncClickOverlay()
+{
+	if (!win || (!mp4Param && !gifParam)) return;
+	auto* st = Setting::get();
+	const int mode = st ? st->getMouseClickEffect() : Setting::kMouseClickNone;
+	MagnifierDraw::ClickOverlayFrame frame;
+	frame.enabled = win->chrome_ && App::supportsCaptureExclusion();
+	frame.ripple = mode == Setting::kMouseClickRipple || mode == Setting::kMouseClickCombo;
+	frame.zoom = win->zoomCursorHidden_
+		&& (mode == Setting::kMouseClickZoom || mode == Setting::kMouseClickCombo);
+	frame.color = st ? st->getMouseHighlightColor() : 0;
+	frame.dpi = win->dpi > 0.f ? win->dpi : 1.f;
+	frame.clicks.reserve(win->mouseClicks_.size());
+	for (const auto& fx : win->mouseClicks_) {
+		POINT p = fx.pt;
+		ClientToScreen(win->hwnd, &p);
+		frame.clicks.push_back({ p, fx.t });
+	}
+	GetCursorPos(&frame.cursorPos);
+	if (frame.zoom && win->cursorValid) {
+		frame.cursorValid = true;
+		frame.cursorHotspot = win->cursorHotspot;
+		frame.cursorW = win->cursorW;
+		frame.cursorH = win->cursorH;
+		frame.cursorPix = win->cursorPix;
+	}
+	if (mp4Param) {
+		std::lock_guard<std::mutex> lock(mp4Param->clickOverlayMutex);
+		mp4Param->clickOverlay = frame;
+	}
+	if (gifParam) {
+		std::lock_guard<std::mutex> lock(gifParam->clickOverlayMutex);
+		gifParam->clickOverlay = frame;
+	}
+
+	// 高亮提醒 / 线条跟随：和单击层一样画在"排除捕获"的层里（镜头下面、光标上面），
+	// 采集线程再按同一份点/时间戳在镜头之后重画 —— 屏幕与视频的顺序/大小完全一致。
+	MouseFxDraw::Frame mfx;
+	mfx.enabled = frame.enabled;
+	const int trailMode = st ? st->getMouseTrailEffect() : Setting::kMouseTrailNone;
+	mfx.highlight = trailMode == Setting::kMouseTrailHighlight;
+	mfx.trail = trailMode == Setting::kMouseTrailLine;
+	mfx.color = frame.color;
+	mfx.dpi = frame.dpi;
+	if (mfx.highlight) {
+		POINT p{};
+		if (GetCursorPos(&p)) {
+			float ox = 0.f, oy = 0.f;
+			Util::cursorBodyOffset(ox, oy);
+			mfx.highlightCenter = POINT{ p.x + (LONG)ox, p.y + (LONG)oy };
+		}
+	}
+	if (mfx.trail && win->mouseTrail_.points.size() >= 2
+		&& LaserStroke::visible(win->mouseTrail_, (int64_t)GetTickCount64())) {
+		mfx.trailData = win->mouseTrail_;
+		// 轨迹点存的是主窗客户区坐标，换成虚拟桌面坐标给采集线程
+		for (auto& p : mfx.trailData.points) {
+			p.x += (float)win->x;
+			p.y += (float)win->y;
+		}
+	}
+	else {
+		mfx.trail = false;   // 已经淡出：不必让采集线程白建一张效果层
+	}
+	if (mp4Param) {
+		std::lock_guard<std::mutex> lock(mp4Param->mouseFxMutex);
+		mp4Param->mouseFx = mfx;
+	}
+	if (gifParam) {
+		std::lock_guard<std::mutex> lock(gifParam->mouseFxMutex);
+		gifParam->mouseFx = mfx;
+	}
+}
+
+void CapVideo::notifyHistoryChanged()
+{
+	if (tool) tool->updateUndoEnabled();
+}
+
+void CapVideo::cancelAnnotSelect()
+{
+	if (tool) tool->cancelAnnotSelect();
+}
+
+void CapVideo::syncPierceBtn(bool on)
+{
+	if (tool) tool->syncPierce(on);
+}
+
+HWND CapVideo::toolHwnd() const
+{
+	return tool ? tool->hwnd : nullptr;
+}
+
+bool CapVideo::queryBarAnchor(float& x, float& y, float& w, float& h, float& btnCenterX, float& dpi) const
+{
+	if (!tool) return false;
+	x = (float)tool->x;
+	y = (float)tool->y;
+	w = tool->w;
+	h = tool->h;
+	btnCenterX = tool->getBtnCenterX();
+	dpi = tool->dpi;
+	return true;
+}
+
+// 与 targetDesk 同适配器的显示器列表。采集侧的换屏只可能在**同一个 D3D 设备（= 同一适配器）**
+// 下的输出之间发生（Prepare 是从设备反查适配器的），所以这里按 DXGI 的适配器分组给出候选。
+// 不建 D3D 设备，只用工厂枚举，UI 线程上每次进录屏调用一次。
+std::vector<RECT> CapVideo::reachableMonitors(const RECT& targetDesk)
+{
+    std::vector<RECT> out;
+    CComPtr<IDXGIFactory1> factory;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&factory)) || !factory) return out;
+    for (UINT i = 0;; ++i) {
+        CComPtr<IDXGIAdapter1> ad;
+        if (FAILED(factory->EnumAdapters1(i, &ad)) || !ad) break;
+        std::vector<RECT> mine;
+        bool hasTarget = false;
+        for (UINT j = 0;; ++j) {
+            CComPtr<IDXGIOutput> output;
+            if (FAILED(ad->EnumOutputs(j, &output)) || !output) break;
+            DXGI_OUTPUT_DESC desc{};
+            if (FAILED(output->GetDesc(&desc))) continue;
+            const RECT& r = desc.DesktopCoordinates;
+            mine.push_back(r);
+            if (r.left == targetDesk.left && r.top == targetDesk.top
+                && r.right == targetDesk.right && r.bottom == targetDesk.bottom) hasTarget = true;
+        }
+        if (hasTarget) return mine;   // 同一块屏可能被多个适配器报告，取第一个命中的那组
+    }
+    return out;
+}
+
+// 只查一次：MFT 列表在一次会话里不会变，重复探测只是白花时间（magic static 自带线程安全）。
+// MFTEnumEx 要求 MF 平台已启动 —— 采集线程里本来就 MFStartup 过，这里再起一次只是加引用计数。
+// 结果只用于设置页标注 H.265 是否可用，不再参与自动档的编码器选择。
+bool CapVideo::hasHevcEncoder()
+{
+    static const bool available = []() {
+        const bool started = SUCCEEDED(MFStartup(MF_VERSION));
+        bool found = false;
+        MFT_REGISTER_TYPE_INFO outInfo{ MFMediaType_Video, MFVideoFormat_HEVC };
+        IMFActivate** acts = nullptr;
+        UINT32 count = 0;
+        if (SUCCEEDED(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_ALL,
+                nullptr, &outInfo, &acts, &count))) {
+            found = count > 0;
+            for (UINT32 i = 0; i < count; ++i) if (acts[i]) acts[i]->Release();
+            CoTaskMemFree(acts);
+        }
+        if (started) MFShutdown();
+        return found;
+    }();
+    return available;
+}
+
+// 本机有没有 HEVC **解码器**：只用于设置页给「仅 H.265」标注“无法播放”。
+// 0.1.29 起自动档固定 H.264，不再用这个结果做自动回退。
+bool CapVideo::hasHevcDecoder()
+{
+    static const bool available = []() {
+        const bool started = SUCCEEDED(MFStartup(MF_VERSION));
+        bool found = false;
+        MFT_REGISTER_TYPE_INFO inInfo{ MFMediaType_Video, MFVideoFormat_HEVC };
+        IMFActivate** acts = nullptr;
+        UINT32 count = 0;
+        if (SUCCEEDED(MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_ALL,
+                &inInfo, nullptr, &acts, &count))) {
+            found = count > 0;
+            for (UINT32 i = 0; i < count; ++i) if (acts[i]) acts[i]->Release();
+            CoTaskMemFree(acts);
+        }
+        if (started) MFShutdown();
+        return found;
+    }();
+    return available;
+}
+
+bool CapVideo::canSwitchToMonitor(const RECT& mon) const
+{
+    if (gifParam || !mp4Param) return true;   // 动图走 GDI / 还没开录：不设限
+    // 采集线程已经试过、换不过去的那块屏（混合显卡上"适配器报告了这块屏、实际复制不起来"）
+    if (mp4Param->hasBlocked.load(std::memory_order_relaxed)) {
+        const long long p = mp4Param->switchBlocked.load(std::memory_order_relaxed);
+        if ((long)(int)(p >> 32) == mon.left && (long)(int)(p & 0xFFFFFFFFll) == mon.top) return false;
+    }
+    if (reachable_.empty()) return true;   // 拿不到显卡分组信息时不设限（照旧只靠采集侧的兜底）
+    for (const auto& r : reachable_) {
+        if (r.left == mon.left && r.top == mon.top && r.right == mon.right && r.bottom == mon.bottom) return true;
+    }
+    return false;
+}
+
+void CapVideo::startMp4(bool useSpeaker, bool useMic)
+{
+    auto& cutMask = win->cutMask;
+    auto* st = Setting::get();
+    mp4Param = std::make_unique<VideoMp4::DESKTOPCAPTUREPARAMS>();
+    // 「局部放大」是否开启由 UI 侧统一判定（设置里的「局部放大」或录制中快捷键临时叠加）
+    {
+        mp4Param->LocalMagnifierOn.store(win && win->localMagnifierOn());
+        mp4Param->LocalMagnifierZoom.store(win && win->magnifierZoom_ > 0.f ? win->magnifierZoom_ : 1.5f);
+        const float d = win && win->dpi > 0.f ? win->dpi : 1.f;
+        mp4Param->LocalMagnifierSize.store((std::max)(32, (int)std::lround(230.f * d)));
+    }
+    syncClickOverlay();
+    // 屏幕上的圆形镜头改从采集线程的干净帧取景（不再 BitBlt 屏幕）：
+    // 预览与录制共用同一帧、同一套放大算法，也彻底避开"镜头把上一帧自己读进来"的拖影。
+    if (!lensTap_) lensTap_ = std::make_shared<LensScene::Tap>();
+    lensTap_->setLive(true);
+    mp4Param->lensTap = lensTap_;
+    {
+        auto tap = lensTap_;
+        MagLens::get().setSceneProvider([tap](const RECT& need, int& x, int& y, std::vector<BYTE>& out) {
+            return tap->sample(need, x, y, out);
+        });
+    }
+    // 录制中选区可整体拖动：记下开录时的原点，之后每帧按位移平移裁剪框（见 syncCaptureMove）
+    capBaseX = (int)std::lround((float)win->x + cutMask->maskRect.left);
+    capBaseY = (int)std::lround((float)win->y + cutMask->maskRect.top);
+    syncCaptureMove();   // 把跟随打开并报一次初始原点（采集线程据它算跟随基准）
+    // 编码格式不在这里定，交给下面采集线程里那个"HEVC 不行就退 H.264"的循环
+    // 录制区域先夹回桌面范围，再做对齐 —— 只会往里缩，不会越出桌面。
+    // HEVC 编码器要求宽高是偶数，链路中间的 RGB32->NV12 转换还会按对齐后的 stride
+    // 去读我们交出去的缓冲区，宽度不是 4 的倍数（stride 凑不满 16 字节）时，
+    // 有的驱动编码器会读到缓冲区外面，首帧就崩在驱动里。
+    // 所以宽度对齐到 4、高度对齐到 2，代价是最多少录右侧 3 像素、底部 1 像素。
+    long rcLeft = std::max((long)win->x, (long)(win->x + cutMask->maskRect.left));
+    long rcTop = std::max((long)win->y, (long)(win->y + cutMask->maskRect.top));
+    long rcRight = std::min((long)(win->x + win->w), (long)(win->x + cutMask->maskRect.right));
+    long rcBottom = std::min((long)(win->y + win->h), (long)(win->y + cutMask->maskRect.bottom));
+    // 左上角往里取整，宽高往下取整，两头都不会超出上面夹好的范围
+    rcLeft = (rcLeft + 3) & ~3l;
+    rcTop = (rcTop + 1) & ~1l;
+    // 框选不会小到 4x2，此处只是避免宽高为 0：rx 全 0 会被判定为"录制整屏"
+    const long rcW = std::max(4l, (rcRight - rcLeft) & ~3l);
+    const long rcH = std::max(2l, (rcBottom - rcTop) & ~1l);
+    mp4Param->rx = { rcLeft, rcTop, rcLeft + rcW, rcTop + rcH };
+    // 「能跨过去的那几块屏」：与开录目标同显卡适配器的那些（选区跨屏时据此决定跟不跟）
+    {
+        RECT deskRect{ rcLeft, rcTop, rcLeft + rcW, rcTop + rcH };
+        MONITORINFO mi{ sizeof(MONITORINFO) };
+        HMONITOR hMon = MonitorFromRect(&deskRect, MONITOR_DEFAULTTONEAREST);
+        reachable_.clear();
+        if (hMon && GetMonitorInfoW(hMon, &mi)) reachable_ = reachableMonitors(mi.rcMonitor);
+    }
+    mp4Param->f = recordTempPath(L"mp4");
+    mp4Param->EndMS = 0;
+    // 「功能设置 → 录制」：分辨率 / 帧率 / 码率质量 / 硬件加速
+    static const int kMaxOutH[]{ 480, 720, 1080, 1440, 2160 };
+    mp4Param->MaxOutHeight = kMaxOutH[std::clamp(st->getVideoQuality(), 0, 4)];
+    // 「视频帧率」：0/1/2 保持原来的 24/30/60，后面追加低帧率（体积更小）
+    static const int kFps[]{ 24, 30, 60, 15, 10, 5 };
+    mp4Param->fps = kFps[std::clamp(st->getVideoFps(), 0, 5)];
+    // 质量档（0~100）：录屏走 Quality 模式 —— 静止画面只花很少码率，动态画面优先保画质。
+    // ★ 必须显式设 vbrm=2，否则 VideoMp4 里"按 vbrq 定质量"的分支不会执行，
+    //   编码器会走驱动默认码控（经常是 CBR），体积既大又不听这个选项的。
+    // ★ 质量值按「屏幕内容」定：文字边缘对量化最敏感，原来的 40/50/60 太软，实测 80 起步才不糊。
+    static const int kQuality[]{ 80, 88, 95 };
+    const int speed = std::clamp(st->getEncodeSpeed(), 0, 2);
+    // 码率是**唯一一定能到达编码器**的旋钮：它写在媒体类型上（MF_MT_AVG_BITRATE），
+    // 不像 ICodecAPI 那套质量参数会被硬件 MFT 静默忽略。
+    // 它同时是 Quality 模式的**硬上限**（见 VideoMp4 里的 AVEncCommonMaxBitRate），
+    // 所以这里算出来的就是"每秒最多花多少比特"，直接决定文件大小。
+    // 系数按"屏幕内容"标定：0.10/0.18/0.30 分别约等于 1080p30 的 6.2/11.2/18.7 Mbps。
+    // 实测 0.05 这档在白底黑字的网页上已经有可见块状伪影，往上一档就干净了。
+    // 注意它按像素线性缩放：录很小的区域时文件会很小（448x320@24「高」仅 1.3 MB/10 秒），
+    // 录满屏 1080p60 时「高」会很大（约 25 MB/10 秒）—— 大画幅建议用低/中档。
+    // 系数按 A/B 实测标定（同一段 1088x608@24 素材，VBR+max+mean）：
+    //   2.5 Mbps 与 3.8 Mbps 的画面差异要在 3 倍放大下才看得出（仅白字边缘轻微振铃），
+    //   所以「中」取 0.16 —— 该画幅约 2.5 Mbps / 3.0 MB per 10s，比 0.22 省三分之一。
+    // 按像素线性缩放：录小区域文件很小，录满屏 1080p60「高」约 30 MB/10 秒，大画幅请用低/中档。
+    static const double kBitsPerPixel[]{ 0.09, 0.16, 0.26 };
+    const double bits = kBitsPerPixel[speed] * (double)rcW * (double)rcH * (double)mp4Param->fps;
+    mp4Param->BR = (int)std::clamp(bits / 1000.0, 400.0, 50000.0);   // kbps，400~50000
+    // 实测（同一段素材重编对比）：Quality 模式**只认质量分**，MaxBitRate / MeanBitRate
+    // 都被忽略，实际只花掉预算的 25% —— 这就是"有预算却还是糊"的根因。
+    // 换成 UnconstrainedVBR 后它才认 mean/max，实测能用到目标的 91%，
+    // 且静止画面照样省（不像 CBR 那样恒定烧码率）。
+    mp4Param->vbrq = kQuality[speed];
+    mp4Param->vbrm = 1;                                  // UnconstrainedVBR（会用 mean/max）
+    mp4Param->Qu = 0;                                    // 0 = 编码器尽量做慢做细
+    mp4Param->HwTransforms = st->getHwAccel();
+    mp4Param->MustEnd = false;
+    // 麦克风：设置为「关闭」时，无视工具条上的麦克风开关
+    const bool mic = useMic && st->getRecordMic() != 1;
+    VideoMp4::setAudio(mp4Param.get(), useSpeaker, mic);
+    // 编码器偏好：0 自动 / 1 仅 H.264 都走 H.264（兼容性优先）；2 仅 H.265。
+    const bool hevcOnly = st->getVideoEncoder() == 2;
+    const GUID codec = hevcOnly ? MFVideoFormat_HEVC : MFVideoFormat_H264;
+    // 文案在这里先取出来按值带进线程：langObj 是 WinRT 对象，不往采集线程里带
+    auto errTitle = Lang::get(L"about.sysTip");
+    auto hevcText = Lang::get(L"video.hevcUnavailable");
+    auto capText = Lang::get(L"video.recordFailedCapture");
+    auto fileText = Lang::get(L"video.recordFailedFile");
+    auto encText = Lang::get(L"video.recordFailedEncoder");
+    auto otherText = Lang::get(L"video.recordFailedOther");
+    // 用户明确只选 H.265：失败时值得单独说明（本机缺少该编码器），避免其面对
+    // 笼统的「录屏失败」去猜。自动 / H.264 档不提示，属于设计行为。
+    captureThread = std::jthread([this, errTitle, hevcText, hevcOnly, codec,
+        capText, fileText, encText, otherText](std::stop_token st2) {
+        // COM 与 Media Foundation 的初始化/清理顺序必须相反：
+        // 初始化先 CoInitializeEx 后 MFStartup，退出先 MFShutdown 后 CoUninitialize。
+        // 否则 MF 的清理线程可能在 COM 已反初始化后访问 COM 状态。
+        const HRESULT coHr = CoInitializeEx(0, COINIT_APARTMENTTHREADED);
+        if (FAILED(coHr)) {
+            showRecordError(otherText, errTitle);
+            return;
+        }
+        HRESULT hr = MFStartup(MF_VERSION);
+        if (FAILED(hr)) {
+            CoUninitialize();
+            showRecordError(otherText, errTitle);
+            return;
+        }
+        // 逐个候选试到桌面复制能成立为止。Prepare 挂得很早（缓存文件都还没建），
+        // 所以换个候选整个重来最省事，也不用为了预探测多建一次复制对象。
+        // targets 得活到 DesktopCapture 返回：dp.ad 是裸指针，生命周期归我们管
+        std::vector<DupTarget> targets;
+        collectDupTargets(mp4Param->rx, targets);
+        const RECT deskRx = mp4Param->rx; //每个候选都从桌面坐标重新换算
+        mp4Param->rxDesk = deskRx;
+        int code = 0;
+        // 桌面复制在所有候选上都立不住（混合显卡 / 虚拟显示器 / 远程桌面 / 驱动限制）时，
+        // 整体改用 GDI 抓屏接着录 —— 不要再把用户赶去「系统图形设置」里改省电模式。
+        bool gdiOnly = false;
+        // 编码器只按设置选一次（自动 / H.264 -> H.264，仅 H.265 -> HEVC）。
+        // 这里不再有“换编码器重试”：自动档 0.1.29 起固定用兼容性最好的 H.264。
+        mp4Param->VIDEO_ENCODING_FORMAT = codec;
+        code = -2;
+        do {
+            if (!gdiOnly) {
+                if (targets.empty()) {
+                    mp4Param->ad = nullptr;
+                    mp4Param->nOutput = 0;
+                    mp4Param->rx = deskRx;
+                    code = VideoMp4::DesktopCapture(*(mp4Param.get())); //一个都没匹配上，走库原来的默认行为
+                }
+                for (auto& t : targets) {
+                    if (mp4Param->MustEnd) break; // 已请求停止，不再启动新的录制
+                    if (code == 0) break;         //录完了
+                    if (code != -1 && code != -2) break; //失败跟适配器/显示器无关，换候选也没用
+                    mp4Param->ad = t.ad;
+                    mp4Param->nOutput = t.output;
+                    mp4Param->rx = toLocalRect(deskRx, t.mon);
+                    code = VideoMp4::DesktopCapture(*(mp4Param.get()));
+                }
+                if (mp4Param->MustEnd) break;
+                if (code == -1 || code == -2) gdiOnly = true;
+                // HDR 帧已统一色调映射成 BGRA8；编码器仍失败时退回 GDI 再录一次
+                else if ((code == -5 || code == -10) && mp4Param->LastCapturedHdr) gdiOnly = true;
+            }
+            if (gdiOnly) {
+                mp4Param->GdiFallback = true;
+                mp4Param->ad = nullptr;
+                mp4Param->rxDesk = deskRx;
+                code = VideoMp4::DesktopCapture(*(mp4Param.get()));
+                mp4Param->GdiFallback = false;
+                if (mp4Param->MustEnd) break;
+            }
+        } while (false);
+        // Finalize 失败时，即使已写入部分帧，输出文件也不完整。将结果回传给 stop()，
+        // 避免保存流程使用无效文件。
+        mp4Param->Failed = (code != 0);
+        // 用户主动取消（✕ / Esc / 退出）：这段录制本来就要丢弃，收尾失败（例如一帧都没写，
+        // Finalize 会失败）不必再弹「录屏失败」—— 取消后弹报错既没用又吓人。
+        // 只有"录制自己挂了"（没人点停止）才需要把失败原因告诉用户。
+        if (code != 0 && !mp4Param->UserAbort) {
+            // 以前不管停在哪一步都甩「请设为省电模式」，把编码器缺失、临时文件写不进去
+            // 这类完全无关的失败也指到显卡设置上。按失败环节给不同的说明，并带上错误码，
+            // 用户反馈时能直接看出停在哪一步。
+            std::wstring text;
+            if ((code == -5 || code == -10) && hevcOnly && !hasHevcEncoder()) text = hevcText;
+            else if (code == -1 || code == -2) text = capText;
+            else if (code == -3) text = fileText;
+            else if (code == -5 || code == -10) text = encText;
+            else text = otherText;
+            text += L"\n\n(错误码 " + std::to_wstring(code) + L")";
+            showRecordError(text, errTitle);
+        }
+        MFShutdown();
+        CoUninitialize();
+    });
+
+
+}
+
+void CapVideo::startGif()
+{
+    auto& cutMask = win->cutMask;
+    gifParam = std::make_unique<VideoGif::GifParam>();
+    // 同 MP4：由 UI 侧统一判定（设置里的「局部放大」或录制中快捷键临时叠加）
+    {
+        gifParam->localMagnifierOn.store(win && win->localMagnifierOn());
+        gifParam->localMagnifierZoom.store(win && win->magnifierZoom_ > 0.f ? win->magnifierZoom_ : 1.5f);
+        const float d = win && win->dpi > 0.f ? win->dpi : 1.f;
+        gifParam->localMagnifierSize.store((std::max)(32, (int)std::lround(230.f * d)));
+    }
+    syncClickOverlay();
+    // 与 MP4 同一条预览取景链路（见 startMp4）
+    if (!lensTap_) lensTap_ = std::make_shared<LensScene::Tap>();
+    lensTap_->setLive(true);
+    gifParam->lensTap = lensTap_;
+    {
+        auto tap = lensTap_;
+        MagLens::get().setSceneProvider([tap](const RECT& need, int& x, int& y, std::vector<BYTE>& out) {
+            return tap->sample(need, x, y, out);
+        });
+    }
+    // 同 MP4：记下开录时的原点，录制中整体拖动时按位移平移抓取区域
+    capBaseX = (int)std::lround((float)win->x + cutMask->maskRect.left);
+    capBaseY = (int)std::lround((float)win->y + cutMask->maskRect.top);
+    gifParam->x = (int)(win->x + cutMask->maskRect.left);
+    gifParam->y = (int)(win->y + cutMask->maskRect.top);
+    gifParam->w = (int)(cutMask->maskRect.right - cutMask->maskRect.left);
+    gifParam->h = (int)(cutMask->maskRect.bottom - cutMask->maskRect.top);
+    // 「动图格式」：0 = GIF / 1 = WebP / 2 = APNG。
+    // WebP 由内置编码器输出，不再依赖系统 WIC，无需降级
+    int gifFmt = std::clamp(Setting::get()->getGifFormat(), 0, 2);
+    static const wchar_t* kGifExt[]{ L"gif", L"webp", L"png" };
+    gifParam->format = gifFmt;
+    gifParam->path = recordTempPath(kGifExt[gifFmt]);
+    // 「功能设置 → 录制 → 动图帧率」：10 / 15 / 24
+    static const int kGifFps[]{ 10, 15, 24 };
+    gifParam->fps = (UINT)kGifFps[std::clamp(Setting::get()->getGifFps(), 0, 2)];
+    // 「动图分辨率」：480P / 720P / 1080P，只缩不放
+    static const int kGifMaxH[]{ 480, 720, 1080 };
+    const int gifMaxH = kGifMaxH[std::clamp(Setting::get()->getGifQuality(), 0, 2)];
+    if (gifParam->h > gifMaxH) {
+        const double f = (double)gifMaxH / gifParam->h;
+        gifParam->outW = std::max(2, (int)(gifParam->w * f + 0.5) & ~1);
+        gifParam->outH = gifMaxH & ~1;
+        if (gifParam->outW > gifParam->w) gifParam->outW = gifParam->w;
+        if (gifParam->outH > gifParam->h) gifParam->outH = gifParam->h;
+    }
+    captureThread = std::jthread([this](std::stop_token st) {
+        VideoGif::createGif(gifParam.get());
+    });
+}
+
+// 录制中选区被挪动：把「当前裁剪区左上角（虚拟桌面坐标）」交给采集线程。
+// 采集线程据此平移裁剪框，落到别的显示器上还会换采集目标（见 VideoMp4 里的换屏跟随）。
+// 只报原点、不报尺寸 —— 录制期间选区尺寸锁死，采集侧的输出分辨率在开录时也定死了。
+void CapVideo::syncCaptureMove()
+{
+    auto& cm = win->cutMask;   // unique_ptr，取引用
+    if (!cm) return;
+    const long rawX = (long)std::lround((float)win->x + cm->maskRect.left);
+    const long rawY = (long)std::lround((float)win->y + cm->maskRect.top);
+    if (mp4Param) {
+        // 与 startMp4 同一套取整口径（左上角往里取整），跟随开始那一下画面才不会整体跳几像素
+        const long x = (rawX + 3) & ~3l;
+        const long y = (rawY + 1) & ~1l;
+        // 打包成一个原子值（高 32 位 x / 低 32 位 y）：跨线程读，不能分两次取
+        const long long packed = ((long long)(int)x << 32) | (long long)(unsigned int)(int)y;
+        mp4Param->wantOrigin.store(packed, std::memory_order_relaxed);
+        mp4Param->followOn.store(true, std::memory_order_relaxed);
+    }
+    if (gifParam) {
+        // 动图这条是 GDI 抓屏，天然支持整块虚拟桌面：直接给相对开录原点的平移量即可
+        gifParam->followX.store((int)(rawX - capBaseX), std::memory_order_relaxed);
+        gifParam->followY.store((int)(rawY - capBaseY), std::memory_order_relaxed);
+    }
+}
+
+bool CapVideo::onSaveKey(bool toClipboard)
+{
+    return tool ? tool->onSaveKey(toClipboard) : false;
+}
+
+std::wstring CapVideo::stop(bool hideHost, bool userAbort)
+{
+    if (!mp4Param && !gifParam) return L"";
+    // 先摘掉预览取景源（会等镜头线程正在取景的那一次返回），再停采集线程：
+    // 之后镜头回落到自己的抓屏兜底，不会去读一个正在销毁的采集帧。
+    MagLens::get().setSceneProvider(nullptr);
+    if (lensTap_) lensTap_->setLive(false);
+    // 遮罩也别留在屏幕上，录完这一帧就该收工了（演示画布内录屏时不能隐藏宿主）
+    if (hideHost) win->hide();
+    std::wstring filePath;
+    if (mp4Param) {
+        mp4Param->UserAbort = userAbort;
+        mp4Param->MustEnd = true;
+        filePath = mp4Param->f;
+    }
+    if (gifParam) {
+        gifParam->isFinish = true;
+        filePath = gifParam->path;
+    }
+    if (captureThread.joinable()) {
+        captureThread.join();
+    }
+    // 未写入任何帧时，Finalize 可能生成 0 字节文件，不进入保存流程。
+    // Finalize/WriteSample 失败时，即使已写入部分帧，MP4 仍不完整，同样删除。
+    if (mp4Param && (mp4Param->framesWritten == 0 || mp4Param->Failed)) {
+        DeleteFile(filePath.data());
+        filePath.clear();
+    }
+    // 清空参数表示已停止；stopIfRecording / dispose 再次调用时不会重复 join。
+    mp4Param.reset();
+    gifParam.reset();
+    return filePath;
+}

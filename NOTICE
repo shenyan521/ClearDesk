@@ -1,0 +1,21 @@
+ClearDesk
+Copyright 2026 ClearDesk contributors
+
+Licensed under the Apache License, Version 2.0. You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under the
+License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
+either express or implied. See the License for the specific language governing permissions
+and limitations under the License.
+
+The installer includes THIRD-PARTY-LICENSES.txt for bundled dependencies.
+
+ClearDesk native edition includes desktop organization, a native Dock, desktop widgets,
+native screenshot tools and local clipboard history. It uses Win32, Direct2D/DirectWrite,
+DirectComposition, Windows Graphics Capture and a statically linked SQLite runtime.
+
+All bundled components are integrated into ClearDesk and do not install as independent
+applications, tray programs or background update clients. Corresponding license texts and
+source archives, where required, are included in the release package.

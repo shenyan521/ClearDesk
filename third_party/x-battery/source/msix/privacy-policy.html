@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>X-Battery 隐私政策 / Privacy Policy</title>
+<style>:root{color-scheme:light dark}body{font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;padding:0 24px;line-height:1.8}h1{font-size:1.6rem}h2{margin-top:3rem}h3{margin-top:2rem}code{overflow-wrap:anywhere}li+li{margin-top:.5rem}</style>
+</head>
+<body>
+<h1>X-Battery 隐私政策 / Privacy Policy</h1>
+<p>最后更新 / Last updated: 2026-11-25</p>
+<section lang="zh-CN">
+<h2>中文</h2>
+<p>X-Battery 是用于读取外设电量并调整支持的鼠标参数的 Windows 本地应用。日常电量读取和设备设置离线完成。商店安装版会在每日第一次启动时通过微软官方服务静默检查更新。仅在您主动提交反馈、补充说明或查看维护者回复时，应用才连接反馈服务。应用不包含后台遥测、广告或自动崩溃上报服务。</p>
+<p>应用通过 Windows HID 和系统接口读取型号、连接状态、电量、固件及设备提供的序列号等信息，并在您操作时修改支持的设备设置。序列号等唯一标识用于本地识别设备和保存偏好，不会加入自动生成的反馈诊断。</p>
+<h3>本地数据</h3>
+<p>以下数据仅保存在您的电脑上：</p>
+<ul>
+<li>设置、语言、主题、托盘选择、设备名称和类型偏好。默认设置位于 <code>%APPDATA%\rog-mouse-ctl\settings.ini</code>。</li>
+<li>电量历史，用于绘制曲线和估算续航，默认位于 <code>%LOCALAPPDATA%\rog-battery\history.tsv</code>。各设备按本地标识分别保存时间、电量、充电状态及精度，不在历史中保存用户自定义名称；每台设备保留最近 48 小时、最多 2000 条采样。</li>
+<li>设备状态缓存，默认位于 <code>%LOCALAPPDATA%\rog-mouse-ctl\snapshot.cache</code>。</li>
+<li>商店更新检查记录，保存在 <code>%LOCALAPPDATA%\rog-mouse-ctl\store-updates.json</code>，仅包含应用与包版本、每日尝试和最近成功检查日期、是否有更新及当日稍后提醒标记，不包含设备数据或账号凭据。</li>
+<li>故障诊断与托盘日志，可能包含错误文本、设备状态或本地路径，不会自动上传。</li>
+<li>由您主动保存的设备配置备份，以及自定义存储位置的路径记录。</li>
+<li>通过应用提交的反馈历史、待确认的请求和回复密钥，使用 Windows DPAPI 加密保存在设置目录的 <code>feedback-history.dat</code>，由当前 Windows 用户保护。回复密钥不写入日志、诊断或公开议题。</li>
+</ul>
+<p>软件问题可通过应用内反馈提交，并自行选择是否附带脱敏诊断摘要。<code>device-report</code> 等命令行报告仍可使用；本地日志和导出的报告不会自动上传。</p>
+<h3>微软商店更新与评价</h3>
+<p>商店安装版每日第一次启动时通过 Windows <code>StoreContext</code> 官方接口查询可用更新；网络或商店服务暂不可用时进行有限的延迟重试。查询不会自动下载或安装。更新提示只在应用首页显示，下载和安装均需您主动确认；安装前保存本地设置和电量历史。绿色版与模拟设备模式不会自动检查。</p>
+<p>更新查询、下载和安装由 Windows 与微软商店处理必要的应用身份、包版本、授权及连接信息，遵循<a href="https://privacy.microsoft.com/privacystatement">微软隐私声明</a>。应用不会向更新服务附加外设诊断、外设唯一标识、个人设置或电量历史，不接入第三方自动更新服务。更新说明通过商店产品页查看。</p>
+<p>评价完全自愿。仅在您点击评价按钮后打开微软商店官方评价页面，评分和评论由微软商店处理；应用不读取、保存或验证您的评价，也不以评价作为功能使用条件。</p>
+<h3>主动反馈</h3>
+<p>您可以选择问题类型、设备、说明和最多三张截图，并决定是否附带诊断摘要。自动生成的诊断仅包含应用及系统版本、设备原始型号、VID/PID、类型、连接、电量、适配后端及接口与查询摘要，不复制序列号、设备路径、个人路径、用户别名、个人配置或日志原文。即使关闭诊断，提交仍包含应用版本、所选设备基本信息和您填写的内容。</p>
+<p>配置了反馈服务的版本通过 HTTPS 将所选内容发送到 X-Battery 自有反馈中继，由中继在 <code>youmikk/X-Battery</code> 仓库创建公开 GitHub 议题。问题描述、附带的诊断、截图和后续补充回复会公开展示。请勿在描述中填写您不希望公开的信息。</p>
+<p>截图保存在反馈服务的私有 Cloudflare R2 存储桶，通过服务提供的公开图片链接显示在 GitHub 议题中。任何获得议题或图片链接的人都可以查看截图。图片不会重新编码，也不会自动清除画面中的个人内容或图片元数据，请在提交前自行检查。GitHub 和浏览器可能缓存公开内容。</p>
+<p>回复密钥由客户端随机生成，用于查看和补充这份反馈。服务端只保存密钥的 HMAC 摘要，不将密钥写入 GitHub。反馈服务保留请求摘要、议题关联和去重记录，以处理网络中断和避免重复提交；限流使用 IP 地址的 HMAC 摘要，不在应用记录中保存原始 IP。承载服务的 Cloudflare 和 GitHub 会在提供网络服务时处理必要的连接信息，适用其各自的隐私政策。</p>
+<p>未配置反馈服务的版本会明确提示，并提供复制内容及浏览器提交入口。浏览器提交由您自己的 GitHub 账号完成，截图需要手动添加，不会生成应用内反馈历史。应用不会转发到其他项目的反馈服务，也不会在后台自动检查回复。</p>
+<h3>保留与删除</h3>
+<p>启用开机自启时，绿色版使用当前用户的启动项，商店版使用 Windows StartupTask。您可以在设置中关闭，不需要管理员权限。</p>
+<p>您可以随时删除本地数据。商店版数据由 Windows 管理；绿色版数据、自定义目录和导出的备份可能需要手动删除。删除本地反馈历史会移除回复密钥，无法再用该记录在应用内补充反馈；不会删除已公开的 GitHub 议题、评论或截图。</p>
+<p>已提交及结果待确认的截图保留，以便查看议题；失败上传或明确被拒的提交，其已存截图在 24 小时后清理。需要删除公开反馈或截图时，请联系项目维护者；GitHub、浏览器和其他外部缓存不保证即时删除。若另外主动分享本地日志或备份，请先检查并移除序列号、个人路径等内容。</p>
+<p>本政策更新时会修改上方日期。有关隐私的问题可通过 <a href="https://github.com/youmikk/X-Battery/issues">GitHub issues</a> 联系。</p>
+</section>
+<section lang="en">
+<h2>English</h2>
+<p>X-Battery is a local Windows application for monitoring peripheral batteries and changing supported mouse settings. Normal battery monitoring and device settings work offline. Store installations silently check Microsoft's official update service on the first launch each day. The app connects to the feedback service only when you submit feedback, add information, or check maintainer replies. It includes no background telemetry, advertising, or automatic crash-reporting service.</p>
+<p>Through Windows HID and system interfaces, the app reads information such as model, connection status, battery level, firmware, and device-provided serial numbers. It changes supported settings when you request an operation. Unique identifiers such as serial numbers are used locally to distinguish devices and store preferences; they are not included in automatically generated feedback diagnostics.</p>
+<h3>Local data</h3>
+<p>The following data stays on your computer:</p>
+<ul>
+<li>Settings, language, theme, tray selection, device names, and device type preferences. The default settings file is <code>%APPDATA%\rog-mouse-ctl\settings.ini</code>.</li>
+<li>Battery history for charts and runtime estimates, at <code>%LOCALAPPDATA%\rog-battery\history.tsv</code> by default. Timestamps, levels, charging state and precision are stored separately by local device key, without custom device names. Each device retains up to 2,000 samples from the last 48 hours.</li>
+<li>A device snapshot cache, at <code>%LOCALAPPDATA%\rog-mouse-ctl\snapshot.cache</code> by default.</li>
+<li>A Store update check record, at <code>%LOCALAPPDATA%\rog-mouse-ctl\store-updates.json</code>, containing only app and package versions, daily attempt and last successful check dates, update availability and the day's postponement flag. It contains no device data or account credentials.</li>
+<li>Diagnostic and tray logs, which may contain error messages, device status, or local paths. They are not uploaded automatically.</li>
+<li>Device configuration backups you explicitly save, and records of custom storage locations.</li>
+<li>In-app feedback history, requests awaiting confirmation, and reply keys, encrypted with Windows DPAPI in <code>feedback-history.dat</code> in the settings directory and protected for the current Windows user. Reply keys are not written to logs, diagnostics, or public issues.</li>
+</ul>
+<p>Software issues can be submitted through in-app feedback, with an optional privacy-safe diagnostic summary. Command-line reports such as <code>device-report</code> remain available; local logs and exported reports are not uploaded automatically.</p>
+<h3>Microsoft Store updates and reviews</h3>
+<p>Store installations query available updates through the official Windows <code>StoreContext</code> API on the first launch each day. Temporary network or Store failures receive a limited number of delayed retries. Queries do not automatically download or install anything. Update reminders appear only on Home; downloading and installing require your confirmation, and local settings and battery history are saved before installation. Portable and simulated-device modes do not check automatically.</p>
+<p>Windows and Microsoft Store process the app identity, package version, licensing and connection information needed to check, download and install updates, under the <a href="https://privacy.microsoft.com/privacystatement">Microsoft Privacy Statement</a>. The app does not attach peripheral diagnostics, peripheral unique identifiers, personal settings or battery history, and uses no third-party automatic update service. Release information opens the Store product page.</p>
+<p>Reviews are entirely optional. The official Microsoft Store review page opens only when you click the review button. Microsoft Store handles ratings and comments; the app does not read, save or verify your review, and no feature depends on reviewing.</p>
+<h3>Feedback you choose to send</h3>
+<p>You can select an issue category and device, write a description, attach up to three screenshots, and choose whether to include a diagnostic summary. Automatically generated diagnostics contain only app and system versions, the original device model, VID/PID, type, connection, battery state, backend, and interface and query summaries. They do not copy serial numbers, device or personal paths, custom device aliases, personal settings, or raw logs. Even with diagnostics disabled, a submission includes the app version, basic details of the selected device, and the content you provide.</p>
+<p>Builds with a configured feedback service send the selected content over HTTPS to X-Battery's own relay, which creates a public GitHub issue in <code>youmikk/X-Battery</code>. Descriptions, included diagnostics, screenshots, and subsequent replies are public. Do not include information you do not wish to disclose.</p>
+<p>Screenshots are stored in the feedback service's private Cloudflare R2 bucket and displayed in GitHub issues through public image links served by the relay. Anyone with an issue or image link can view the screenshot. Images are not re-encoded, and personal content in the picture or its metadata is not removed automatically. Review both before submitting. GitHub and browsers may cache public content.</p>
+<p>The client generates a random reply key to access and add information to that feedback. The server stores only an HMAC digest of the key and never publishes it on GitHub. The relay retains request digests, issue associations, and deduplication records to recover interrupted submissions and avoid duplicates. Rate limits use an HMAC digest of the IP address; the application records do not retain the raw IP address. Cloudflare and GitHub process connection information needed to provide their services under their respective privacy policies.</p>
+<p>If the feedback service is not configured, the app explains this and offers to copy the report and open browser submission. You submit using your own GitHub account and attach screenshots manually. Browser submissions do not create in-app feedback history. The app does not forward feedback to another project's service or check for replies automatically in the background.</p>
+<h3>Retention and deletion</h3>
+<p>When enabled, startup uses a per-user startup entry in the portable build or Windows StartupTask in the Store build. You can disable it in settings without administrator rights.</p>
+<p>You can delete local data at any time. Windows manages Store app data. Portable data, custom directories, and exported backups may require manual removal. Deleting local feedback history removes its reply keys and the ability to use those records to reply through the app. It does not delete public GitHub issues, comments, or screenshots.</p>
+<p>Screenshots for completed submissions and submissions awaiting confirmation are retained so issue links continue to work. Stored screenshots from failed uploads or explicitly rejected submissions are cleaned up after 24 hours. Contact the project maintainer to request removal of public feedback or screenshots; immediate deletion from GitHub, browsers, or other external caches cannot be guaranteed. Before separately sharing local logs or backups, remove serial numbers, personal paths, and other information you do not wish to disclose.</p>
+<p>The date above changes when this policy is updated. For privacy questions, use <a href="https://github.com/youmikk/X-Battery/issues">GitHub issues</a>.</p>
+</section>
+</body>
+</html>

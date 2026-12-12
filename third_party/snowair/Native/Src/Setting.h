@@ -1,0 +1,548 @@
+#pragma once
+#include <include/Ling.h>
+#include <filesystem>
+#include <functional>
+#include <atomic>
+#include <winrt/Windows.Data.Json.h>
+using namespace winrt::Windows::Data::Json;
+
+class Setting
+{
+public:
+	~Setting();
+	static void init();
+	static void dispose();
+	static Setting* get();
+	std::filesystem::path getDataPath();
+	// 缓存根目录（默认 %LocalAppData%\SnowAir\Cache）：缩略图/录屏封面、剪贴板图片都在这里。
+	// 用户可在「文件输出 → 保存路径 → 缓存文件路径」改成别的目录。
+	std::filesystem::path getCacheRoot();
+	std::wstring getCacheDir();
+	bool setCacheDir(const std::wstring& dir);
+	std::filesystem::path getDefaultCacheRoot();
+	// 「关于」页：把当前配置另存为指定文件；把选中的配置文件导入并覆盖现有配置。
+	// 导入后本次运行转入只读（不再回写内存里的旧配置），重启后生效。
+	bool exportConfigTo(const std::filesystem::path& path);
+	bool importConfigFrom(const std::filesystem::path& path);
+	// 插件（OCR / 翻译模型等）根目录。留空 = 自动：exe 同目录下已有 plugin 文件夹就用它
+	// （绿色包 / 不想占用 C 盘），否则退回 %AppData%\SnowAir\plugin。见 Ocr/PluginPaths.h。
+	std::wstring getPluginDir();
+	void setPluginDir(const std::wstring& dir);
+	const JsonObject getConfigObj();
+	void setShortcutKey(const std::wstring& type, const std::vector<std::wstring>& keys);
+	std::wstring getShortcutKey(const std::wstring& type);
+	// 「全局热键」页的「恢复默认」：清掉用户设过的键位（清空后 getShortcutKey 逐条回落内置默认表），
+	// 并按新键位整体重注册
+	void restoreShortcutKeyDefaults();
+	// 全局热键是否仍是出厂键位（没有任何覆盖项）
+	bool shortcutKeyAtDefaults();
+	// 全局热键「重复截图」：记住的上一块选区（屏幕坐标）。无记录返回 false。
+	bool getLastCaptureRect(int& x, int& y, int& w, int& h);
+	void setLastCaptureRect(int x, int y, int w, int h);
+	void setAutoStart(bool autoStart);
+	bool getAutoStart();
+	// 启动时调用：开了「开机自启」就确保登记项指向当前这个 exe。换了安装目录 / 升级更换版本后，
+	// 旧的自启（Run 项或计划任务）还指着老 exe，这里按当前 exe 重登记一次把它接管过来。
+	void takeOverAutoStart();
+	bool getRunAsAdmin();
+	void setRunAsAdmin(bool on);
+	std::wstring getLang();
+	void setLang(const std::wstring& lang);
+	bool getLangAuto();
+	void setLangAuto(bool on);
+	void initShortcutKeys();
+	// 录制热键期间挂起/恢复全局热键：挂起后系统热键与低级键盘钩子都不再拦截按键，
+	// 否则用户在设置页录入热键时，按键会先被全局热键消费而无法录入。
+	void suspendShortcutKeys();
+	void resumeShortcutKeys();
+	// 全局热键归谁：完整版与 Lite 版可以并存，但热键只归完整版。
+	// Lite 版发现完整版在跑时调 setHotkeysYielded(true) 交出热键（注销已注册的），
+	// 完整版退出后调 setHotkeysYielded(false) 取回。
+	void setHotkeysYielded(bool yielded);
+	void purgeRemovedAiSettings();
+	// 启动时清理旧程序 ScreenCapture 留下的历史键位（`cap`，现用 id 为 capture）；见 Setting.cpp
+	void purgeLegacyShortcutKeys();
+	bool getToolFlag(const std::wstring& tool, const std::wstring& key, bool def);
+	void setToolFlag(const std::wstring& tool, const std::wstring& key, bool val);
+	float getToolNum(const std::wstring& tool, const std::wstring& key, float def);
+	void setToolNum(const std::wstring& tool, const std::wstring& key, float val);
+	UINT32 getToolUInt(const std::wstring& tool, const std::wstring& key, UINT32 def);
+	void setToolUInt(const std::wstring& tool, const std::wstring& key, UINT32 val);
+	std::wstring getToolStr(const std::wstring& tool, const std::wstring& key, const std::wstring& def);
+	void setToolStr(const std::wstring& tool, const std::wstring& key, const std::wstring& val);
+	// 删除 toolPin/<tool>/<key>（键不存在时什么都不做）。用于「恢复默认」时把覆盖项清掉。
+	void removeToolKey(const std::wstring& tool, const std::wstring& key);
+	long long getUpdateCheckDay();
+	void setUpdateCheckDay(long long day);
+	// 自动检查更新的频率：0=一天 1=一周 2=一月 3=从不
+	int getUpdateCheckFreq();
+	void setUpdateCheckFreq(int v);
+
+	int getOcrEngine();
+	void setOcrEngine(int v);
+	// 离线 OCR 模型档位：0 = 轻量（默认，最快，不含日文假名），1 = 标准（支持日文）
+	int getOcrPackVariant();
+	void setOcrPackVariant(int v);
+	// OCR 结果版式：0 = 原位覆盖（默认），1 = 文本重排（整段可编辑文本框）
+	int getOcrResultMode();
+	void setOcrResultMode(int v);
+	// 识别结果展示：原位显示（覆盖/重排）与右侧白色面板可并存，至少开一个
+	bool getOcrInPlace();
+	void setOcrInPlace(bool v);
+	bool getOcrSidePanel();
+	void setOcrSidePanel(bool v);
+
+	// 前台窗口里拖选的文字（UIA TextPattern，不碰剪贴板）。
+	// hasTextPattern 回传前台元素是否提供 TextPattern：false 表示"这个程序读不到"，
+	// 与"提供了 Pattern 但当前没选中"是两回事（后者不该再模拟 Ctrl+C）。
+	std::wstring getForegroundSelectedText(bool* hasTextPattern = nullptr);
+
+	std::wstring getTranslateProvider();
+	void setTranslateProvider(const std::wstring& v);
+	std::wstring getTranslateSourceLang();
+	void setTranslateSourceLang(const std::wstring& v);
+	std::wstring getTranslateTargetLang();
+	void setTranslateTargetLang(const std::wstring& v);
+	bool getTranslateDictMode();
+	void setTranslateDictMode(bool on);
+	// 每次打开快捷翻译页都从空白会话开始（默认关）
+	bool getQuickTranslateNewSession();
+	void setQuickTranslateNewSession(bool on);
+	std::wstring getTranslateMsTone();           // 微软翻译语气：standard / informal / formal
+	void setTranslateMsTone(const std::wstring& v);
+	// AI 翻译 API 配置（支持多种接口格式）
+	std::wstring getAiTranslateFormat();
+	void setAiTranslateFormat(const std::wstring& v);
+	std::wstring getAiTranslateUrl();
+	void setAiTranslateUrl(const std::wstring& v);
+	std::wstring getAiTranslateKey();
+	void setAiTranslateKey(const std::wstring& v);
+	std::wstring getAiTranslateModel();
+	void setAiTranslateModel(const std::wstring& v);
+	std::wstring getAiTranslatePrompt();
+	void setAiTranslatePrompt(const std::wstring& v);
+	// 「功能提示」总开关：开则在设置项旁显示说明问号（默认开）
+	bool getFeatureTips();
+	void setFeatureTips(bool on);
+	// 「快捷键提示」：工具栏停悬文字后追加当前键位（"矩形" → "矩形（1）"）。默认关闭
+	bool getHotkeyTip();
+	void setHotkeyTip(bool on);
+
+	bool getFindWindowElements();
+	void setFindWindowElements(bool on);
+	int getTrayClickAction();
+	void setTrayClickAction(int v);
+	// 贴图上滚动中键（滚轮）执行的动作：0 光标中心缩放 / 1 对向边缘缩放 / 2 调整透明度（默认 0）
+	int getPinWheelAction();
+	void setPinWheelAction(int v);
+	// 截图工具栏相对选区的横向对齐：0 左 / 1 右 / 2 居中（默认左）
+	int getCaptureToolbarAlign();
+	void setCaptureToolbarAlign(int v);
+	int getToolbarSize();
+	void setToolbarSize(int v);
+	// 静默截图：开启时全屏/重复/焦点窗口截图直接完成；关闭后跳过框选、显示工具栏，需手动完成
+	bool getSilentCapture();
+	void setSilentCapture(bool on);
+	// 全屏窗口时关闭全局热键：检测到其他程序全屏（游戏/视频/演示）时暂停热键，退出后恢复
+	bool getPauseHotkeysFullscreen();
+	void setPauseHotkeysFullscreen(bool on);
+	// 由全屏检测驱动：暂时摘掉 / 重新装回全部全局热键（幂等）
+	void setHotkeysSuppressed(bool on);
+	bool getPinAutoOcr();
+	void setPinAutoOcr(bool on);
+	bool getPinAutoFit();
+	void setPinAutoFit(bool on);
+	int getPinDoubleClickAction();
+	void setPinDoubleClickAction(int v);
+	int getPinOpacity();
+	void setPinOpacity(int v);
+	int getDemoDefaultTool();
+	void setDemoDefaultTool(int v);
+	int getDemoEdgeBehavior();
+	void setDemoEdgeBehavior(int v);
+	// 线迹标注类工具（矩形/箭头/画笔/高亮）的默认宽度，1–10
+	int getToolDefaultWidth();
+	void setToolDefaultWidth(int v);
+	// —— 初始属性（外观 > 工具栏外观）：每个工具的默认形态 / 数值 ——
+	// 存在 features.toolDesign/{工具 id}/{键}；没存过就返回默认值，运行时可据此回落
+	bool hasToolDesign(const std::wstring& toolId);
+	// 是否有任意工具存过初始属性（「恢复默认」的可用态用）
+	bool hasAnyToolDesign();
+	int getToolDesignInt(const std::wstring& toolId, const std::wstring& key, int def);
+	void setToolDesignInt(const std::wstring& toolId, const std::wstring& key, int value);
+	// 初始属性里的字符串项（目前用于停悬气泡的子工具清单，逗号分隔）
+	std::wstring getToolDesignStr(const std::wstring& toolId, const std::wstring& key, const std::wstring& def);
+	void setToolDesignStr(const std::wstring& toolId, const std::wstring& key, const std::wstring& value);
+	void clearToolDesign();
+	// 记忆工具样式：记住上次选中的标注工具样式（如箭头样式），不记忆滑动条
+	bool getRememberToolStyle();
+	void setRememberToolStyle(bool on);
+	// 记忆工具样式：上次实际用过的「形态 + 粗细」存在 features.toolLast/{工具 id}/{键}
+	// 只在 getRememberToolStyle() 开启时读写；没存过返回 def
+	int getToolLastInt(const std::wstring& toolId, const std::wstring& key, int def);
+	void setToolLastInt(const std::wstring& toolId, const std::wstring& key, int value);
+	// 悬停预览：历史记录 / 剪切板卡片停悬时弹出预览（默认关闭）
+	bool getHoverPreview();
+	void setHoverPreview(bool on);
+	// 剪切板浮层「窗口固定」：持久保存，下次呼出仍是固定的（默认不固定）
+	bool getClipboardPinned();
+	void setClipboardPinned(bool on);
+	// 快捷翻译浮层「窗口固定」：与剪切板同一套语义，独立记忆
+	bool getQuickTranslatePinned();
+	void setQuickTranslatePinned(bool on);
+	// Rack plugin config lives under features.rack.<key>.
+	bool getRackFlag(const wchar_t* key, bool def);
+	void setRackFlag(const wchar_t* key, bool on);
+	int getRackInt(const wchar_t* key, int def);
+	void setRackInt(const wchar_t* key, int value);
+	int getLastArrowHead();
+	void setLastArrowHead(int v);
+	bool getAutoSaveAfterCapture();
+	void setAutoSaveAfterCapture(bool on);
+	std::wstring getSaveFormat();
+	void setSaveFormat(const std::wstring& v);
+	// 截图完成时做什么：0 保存并复制图片 / 1 保存并复制文件 / 2 仅复制图片（不落盘）
+	int getCaptureFinishAction();
+	void setCaptureFinishAction(int v);
+	bool getCancelConfirmDialog();
+	void setCancelConfirmDialog(bool on);
+	void restoreFunctionScreenshotDefaults();
+	// 「功能设置」各子页的「恢复默认」：逐项写回该子页的出厂值（清掉用户覆盖项）
+	void restoreFunctionRecordDefaults();     // 视频录制
+	void restoreFunctionOutputDefaults();     // 文件输出
+	void restoreFunctionOcrDefaults();        // 文本识别
+	void restoreFunctionTranslateDefaults(); // 翻译
+	void restoreFunctionOtherDefaults();      // 其他功能（原「其他外观」的开关）
+	// 与上面 6 个 restore 成对：该子页是否仍是出厂值（供「恢复默认」按钮置灰）
+	bool functionScreenshotAtDefaults();
+	bool functionRecordAtDefaults();
+	bool functionOutputAtDefaults();
+	bool functionOcrAtDefaults();
+	bool functionTranslateAtDefaults();
+	bool functionOtherAtDefaults();
+
+	int getVideoQuality();
+	void setVideoQuality(int v);
+	int getVideoFps();
+	void setVideoFps(int v);
+	int getGifQuality();
+	void setGifQuality(int v);
+	int getGifFps();
+	void setGifFps(int v);
+	int getGifFormat();
+	void setGifFormat(int v);
+	int getRecordMic();
+	void setRecordMic(int v);
+	int getVideoEncoder();
+	void setVideoEncoder(int v);
+	int getEncodeSpeed();
+	void setEncodeSpeed(int v);
+	bool getHwAccel();
+	void setHwAccel(bool on);
+	bool getHideToolbarInRecord();
+	void setHideToolbarInRecord(bool on);
+	// 「记录操作按键」：录制中把按键/鼠标操作显示在录制画面里。
+	// 0 = 视窗左侧，1 = 视窗右侧，2 = 不显示（关闭，默认）
+	// 老配置只有布尔 showKeystrokes：开过的按「视窗左侧」迁移，没开过就是关闭
+	static constexpr int kKeyOverlayLeft{ 0 };
+	static constexpr int kKeyOverlayRight{ 1 };
+	static constexpr int kKeyOverlayNone{ 2 };
+	int getKeyOverlayPos();
+	void setKeyOverlayPos(int pos);
+	// 「选框鼠标跟随」（视频录制）：录制中处于穿透态时，光标贴近选区边缘就让选区自动平移跟随
+	bool getSelFollowMouse();
+	void setSelFollowMouse(bool on);
+	// 录屏工具栏「贴边隐藏」：手动拖到屏幕上/下边缘后自动缩进边缘（见 ToolVideo）
+	bool getRecordToolbarPeek();
+	void setRecordToolbarPeek(bool on);
+	// 录屏默认开启鼠标穿透：开录即穿透，录制中可用快捷键/工具条按钮临时开关
+	bool getRecordDefaultPierce();
+	void setRecordDefaultPierce(bool on);
+	// 「鼠标轨迹效果」（视频录制）：0 = 高亮提醒，1 = 线条跟随，2 = 无（默认），
+	// 3 = 局部放大（跟随光标的圆形放大镜）。2 保持为「无」是为了兼容旧配置。
+	static constexpr int kMouseTrailHighlight{ 0 };
+	static constexpr int kMouseTrailLine{ 1 };
+	static constexpr int kMouseTrailNone{ 2 };
+	static constexpr int kMouseTrailMagnifier{ 3 };
+	int getMouseTrailEffect();
+	void setMouseTrailEffect(int effect);
+	// 兼容旧配置：旧版只有布尔 mouseHighlight（开 = 高亮提醒）
+	bool getMouseHighlight();
+	void setMouseHighlight(bool on);
+	// 「鼠标单击效果」（视频录制）：0 = 单色波纹，1 = 光标放大，2 = 无（默认），
+	// 3 = 光标波纹组合。2 保持为「无」是为了兼容旧配置；组合效果追加在最后。
+	static constexpr int kMouseClickRipple{ 0 };
+	static constexpr int kMouseClickZoom{ 1 };
+	static constexpr int kMouseClickNone{ 2 };
+	static constexpr int kMouseClickCombo{ 3 };
+	int getMouseClickEffect();
+	void setMouseClickEffect(int effect);
+	// 轨迹颜色（0xRRGGBBAA，取色存不透明值）：高亮色块 / 跟随线条 / 单击波纹共用；
+	// 绘制时再按各自的固定透明度做半透明效果
+	UINT32 getMouseHighlightColor();
+	void setMouseHighlightColor(UINT32 rgba);
+
+	std::wstring getManualSaveFormat();
+	void setManualSaveFormat(const std::wstring& v);
+	std::wstring getAutoSaveFormat();
+	void setAutoSaveFormat(const std::wstring& v);
+	std::wstring getVideoRecordFormat();
+	void setVideoRecordFormat(const std::wstring& v);
+	// 文件输出目录：空串表示用默认目录（图片\SnowAir）
+	std::wstring getScreenshotDir();
+	void setScreenshotDir(const std::wstring& v);
+	std::wstring getRecordDir();
+	void setRecordDir(const std::wstring& v);
+
+	static std::wstring defaultManualSaveFormat();
+	static std::wstring defaultAutoSaveFormat();
+	static std::wstring defaultVideoRecordFormat();
+	int getHistoryRetentionDays();
+	void setHistoryRetentionDays(int days);
+	// 「停用截图历史」：开启后设置中心不再显示「截图历史」菜单（不影响已生成的文件与索引）
+	bool getDisableCaptureHistory();
+	void setDisableCaptureHistory(bool on);
+	int getAppTheme();
+	void setAppTheme(int v);
+
+	// —— 新增 (贴图边框 / 浮动按钮 / 窗口黑名单) ——
+	bool getPinBorderDefaultEnabled();
+	void setPinBorderDefaultEnabled(bool on);
+	int getPinBorderWidth();
+	void setPinBorderWidth(int v);
+	int getPinBorderRadius();
+	void setPinBorderRadius(int v);
+	UINT32 getPinBorderColor();
+	void setPinBorderColor(UINT32 argb);
+
+	// —— 托盘图标（开关 + 样式 + 自定义路径）——
+	bool getTrayEnabled();
+	void setTrayEnabled(bool on);
+	int getTrayIconStyle();               // 0 跟随系统 / 1 主题 / 2 自定义颜色 / 3 自定义图标
+	void setTrayIconStyle(int v);
+	UINT32 getTrayCustomColor();          // 「自定义颜色」的字形颜色（RGBA）
+	void setTrayCustomColor(UINT32 rgba);
+	std::wstring getTrayCustomIconPath();
+	void setTrayCustomIconPath(const std::wstring& path);
+
+	bool getFloatingCaptureButtonShow();
+	void setFloatingCaptureButtonShow(bool on);
+	int getFloatingCaptureButtonClick();   // 0 截图/1 录屏/2 快捷翻译/3 无操作
+	void setFloatingCaptureButtonClick(int v);
+	int getFloatingLongPressMs();
+	void setFloatingLongPressMs(int ms);
+
+	std::vector<std::wstring> getWindowBlacklist();
+	void setWindowBlacklist(const std::vector<std::wstring>& titles);
+	// 黑名单匹配：窗口标题、进程名（任务管理器里的名字）、程序文件说明任一命中都算。
+	// 有些软件标题会随当前对话/模式实时改写，只比标题会漏。
+	bool isWindowBlacklisted(const std::wstring& windowTitle,
+		const std::wstring& processName = L"", const std::wstring& fileDescription = L"");
+
+	// —— 历史：只索引真实存在的输出文件，不复制内容 ——
+	struct HistoryItem {
+		std::wstring id;
+		// 真实文件路径（截图/长图/静默截图在截图目录，录屏在用户保存的位置）
+		std::wstring filePath;
+		// "fullscreen" / "focused" / "capture" / "long" / "record" / "clipboard" / "pin"
+		std::wstring source;
+		int width{ 0 };
+		int height{ 0 };
+		int durationSec{ 0 };      // 录屏时长（秒）；截图/未知为 0
+		long long createdAt{ 0 };  // ms epoch
+		// 仅剪切板条目的界面数据（不落盘）
+		std::wstring text;
+		std::vector<std::wstring> files;
+	};
+	// 录屏封面缩略图缓存目录（只存小图，不是历史副本）
+	std::filesystem::path getHistoryThumbDir();
+	// 索引里的条目（只含登记过的真实文件）
+	std::vector<HistoryItem> getHistoryItems();
+	// 历史页用：索引 + 扫描截图/录屏目录里已有的文件（可见即所得）
+	std::vector<HistoryItem> getHistoryItemsForUi(bool forceRescan = false);
+	// 文件名是否由本软件的保存模板生成（手动 / 自动保存前缀）：
+	// 这类磁盘扫描条目仍算「截图」，不归到「其他」
+	bool isOwnHistoryFile(const std::wstring& filePath);
+	// 登记一条已落盘的历史文件；文件不存在则不登记。返回条目 id。
+	// bgra 可选：给了就顺手在 ThumbCache 写一张小缩略图，历史页直接读小图，
+	// 不再每次刷新都把整张 2K/3K 原图读进内存再解码。
+	std::wstring addHistoryFile(const std::wstring& filePath, int width, int height,
+		const std::wstring& source, const std::vector<BYTE>* bgra = nullptr);
+	// 历史页用：保证 ThumbCache 里有这条目的小缩略图，返回小图路径；不适用/失败返回空。
+	// 老条目没有缩略图时首次访问补生成一次，之后都走小图。
+	std::wstring ensureHistoryThumb(const std::wstring& id, const std::wstring& srcPath);
+	// 录屏：登记视频路径，coverBgra 只写进缩略图缓存当网格缩略图
+	std::wstring addHistoryMedia(const std::wstring& mediaPath, int width, int height,
+		const std::wstring& source, int durationSec = 0,
+		const std::vector<BYTE>& coverBgra = {});
+	// 贴图历史：有源文件时只引用、不复制；没有源文件时按内容去重存一份 PinHistory 缓存。
+	// 同一路径的贴图记录只保留最新一条。
+	std::wstring addPinHistory(const std::wstring& sourcePath, int width, int height,
+		const std::vector<BYTE>& bgra = {});
+	// 清空贴图历史：只删记录，不动源图片
+	void clearPinHistory();
+	// 自定义标签：按真实文件路径存（目录扫描出来、未登记的条目也能打标签）
+	std::vector<std::wstring> getHistoryTags(const std::wstring& filePath);
+	// 批量取标签：一次读盘，按传入顺序逐条返回（信封面板批量填标签用，
+	// 避免每条都调 getHistoryTags 把整份索引重读一遍）。
+	std::vector<std::vector<std::wstring>> getHistoryTagsForPaths(
+		const std::vector<std::wstring>& paths);
+	void setHistoryTags(const std::wstring& filePath, const std::vector<std::wstring>& tags);
+	// 所有可用标签（去重 + 字典序，只保留文件仍存在的条目）
+	std::vector<std::wstring> getAllHistoryTags();
+	void pruneExpiredHistory();
+	// 视频/录屏文件已删除（或历史条目已删）时，清掉 ThumbCache 里对应的封面缓存。
+	void pruneOrphanThumbCache();
+	// deleteFile=false：只删历史记录/索引，不动磁盘上的文件（设置页单条删除用）；
+	// 目录扫描出来的用户文件没有索引，改为记入隐藏列表（同样不删文件）。
+	void removeHistoryItem(const std::wstring& id, bool deleteFile = true);
+	// sourceTab：0 全部 / 1 只清截图 / 2 只清录屏（与历史页导航一致）
+	void clearAllHistory(int sourceTab = 0);
+	// 「其他」：只清目录里用户自己放进去的图片/视频（移入回收站），不碰索引里的软件产物
+	void clearOtherFiles();
+
+	// —— 剪切板历史 ——
+	// 只记录文本与图片；图片落盘到 dataPath\Clipboard，文本直接存索引（不限条数）
+	struct ClipboardItem {
+		std::wstring id;
+		std::wstring type;      // "text" / "image" / "files"
+		std::wstring text;      // 文本内容（type=text）
+		std::wstring filePath;  // 位图落盘文件（type=image）
+		std::vector<std::wstring> files;   // 文件列表（type=files，可能多个；只记路径）
+		int width{ 0 };
+		int height{ 0 };
+		long long createdAt{ 0 };
+		unsigned hash{ 0 };     // 去重用（图片像素 / 文件路径串的 FNV-1a）
+		std::vector<std::wstring> tags;   // 自定义标签（筛选「全部」时可把剪切板条目筛出来）
+	};
+	std::filesystem::path getClipboardDir();
+	std::filesystem::path getPinHistoryDir();
+	std::filesystem::path getRackQuickDir();
+	std::filesystem::path getIconCacheDir();
+	std::vector<ClipboardItem> getClipboardItems();
+	std::vector<std::wstring> getClipboardTags(const std::wstring& id);
+	// 插件本地数据（local.json）：key 用点分路径，如 "rack.items"，值为 JSON 对象。
+	std::wstring getLocalDataText(const std::wstring& key);
+	bool setLocalDataText(const std::wstring& key, const std::wstring& json);
+	void setClipboardTags(const std::wstring& id, const std::vector<std::wstring>& tags);
+	void addClipboardText(const std::wstring& text, bool dedup = true);
+	// 插件便签：按 id 改写文本（挪到最前）；id 不存在或不是文本返回 false
+	bool setClipboardText(const std::wstring& id, const std::wstring& text);
+	void addClipboardImage(int w, int h, const std::vector<BYTE>& bgra);
+	// 文件列表（资源管理器 / Word / PPT 等复制的文件）：只记路径，可以一次多个
+	void addClipboardFiles(const std::vector<std::wstring>& files);
+	// 启动时收敛旧数据里同内容的重复条目（文本 / 图片 / 文件组）
+	void dedupeClipboardItems();
+	void removeClipboardItem(const std::wstring& id);
+	// 复制历史里的剪切板条目：把该条挪到最前面（更新时间），不生成重复条目。返回是否真的挪动了
+	bool touchClipboardItem(const std::wstring& id);
+	void clearClipboardHistory();
+	// —— 剪切板独立存储（local.fow）——
+	// 打开后剪切板条目整体搬进 dataPath\local.fow（仅本机 + 当前账户可读），
+	// local.json 里不再保留 clipboard 节；关掉则搬回 local.json。
+	// 默认关闭；切换失败时原数据不变，error 里是日志原因。
+	bool getClipboardEncrypt();
+	bool setClipboardEncrypt(bool on, std::wstring* error = nullptr);
+	std::filesystem::path getClipboardStorePath();
+	// local.fow 存在但读不出来（换机 / 换账户 / 文件被改过）
+	bool clipboardStoreUnreadable() const { return clipboardUnreadable_.load(); }
+	// 本软件自己往剪切板写入内容后调用：记住当前序列号，监听端不再把这次写入记成新条目
+	void markOwnClipboardWrite();
+	// 剪切板历史变化通知：设置页停在「剪切板」页时据此即时刷新列表
+	std::function<void()> clipboardChanged;
+	std::vector<std::function<void()>> toolbarSizeListeners;
+	void addToolbarSizeListener(std::function<void()> listener);
+private:
+	Setting();
+	// 剪切板索引写回（含上限裁剪）：新条目在前
+	void writeClipboardItems(std::vector<ClipboardItem>& items);
+	// 本机数据（剪贴板历史、截图历史、上次选区）统一保存在 dataPath\local.json。
+	// config.json 保存用户设置，可能位于同步盘；local.json 仅属于本机。
+	std::filesystem::path getLocalDataPath();
+	JsonObject loadLocalData();
+	bool saveLocalData(const JsonObject& data);
+	std::wstring getLocalStateString(const wchar_t* key);
+	void setLocalStateString(const wchar_t* key, const std::wstring& value);
+	long long getLocalStateInt(const wchar_t* key, long long def);
+	void setLocalStateInt(const wchar_t* key, long long value);
+	void migrateLocalDataToFile();
+	void normalizeConfigSections();
+	void purgeNonUserConfig();
+	bool writeClipboardItemsToFile(const std::vector<ClipboardItem>& items);
+	// —— 剪切板独立存储：local.fow 与 local.json 两条落盘路径 ——
+	bool writeClipboardToLocalJson(const std::vector<ClipboardItem>& items);
+	bool writeClipboardToFow(const std::vector<ClipboardItem>& items, std::wstring& error);
+	bool loadClipboardFromFow(std::vector<ClipboardItem>& out, std::wstring& error);
+	// 把 local.json 里的 clipboard 节删掉（迁移的最后一步；失败可下次重试）
+	bool stripClipboardFromLocalJson();
+	// 开关的实现：toFow=true 搬进 local.fow，false 搬回 local.json
+	bool moveClipboardStore(bool toFow, std::wstring& error);
+	void invalidateClipboardCache();
+	// .fow 读取缓存：历史页一次刷新会读 2–3 次，而 DPAPI 30 KB 约 3–4 ms。
+	// 用「文件修改时间 + 大小」做键；本进程写盘后直接刷新。
+	std::atomic<bool> clipboardUnreadable_{ false };
+	bool clipboardCacheValid_{ false };
+	unsigned long long clipboardCacheStamp_{ 0 };
+	std::vector<ClipboardItem> clipboardCacheItems_;
+	bool localJsonClipboardStripped_{ false };
+	JsonObject loadHistoryStore();
+	bool saveHistoryStore(const JsonObject& store);
+	// 把 BGRA 缩到 ≤512 px 写进 ThumbCache\<id>.png（失败静默）
+	void writeHistoryThumb(const std::wstring& id, int w, int h, const BYTE* bgra);
+	// 历史页目录扫描缓存：鼠标移动/滚动会频繁取列表，不能每次都遍历目录
+	std::vector<HistoryItem> historyUiCache_;
+	unsigned long long historyUiCacheAt_{ 0 };
+	bool historyUiCacheDirty_{ true };
+	// —— 全局热键 ——
+	// 全局热键是否已让给同机的完整版（Lite 版专用）：为 true 时不注册任何全局热键
+	bool hotkeysYielded_{ false };
+	// 注册/重注册全部全局热键：先走系统 RegisterHotKey；注册失败则退到低级键盘钩子兜底
+	void applyHotkeys();
+	// 执行一条全局热键的动作（id 取自 Setting.cpp 的 kHotkeys）
+	void runHotkeyAction(const std::wstring& id);
+	// 注册失败时的低频重试（一旦 RegisterHotKey 成功就摘掉钩子），由消息泵上的定时器驱动
+	static void CALLBACK onHotkeyRetry(HWND, UINT, UINT_PTR id, DWORD);
+	void startHotkeyRetry();
+	void stopHotkeyRetry();
+	JsonObject featuresObj();
+	JsonObject getToolObj(const std::wstring& tool);
+	std::filesystem::path initDataPath();
+	std::filesystem::path initConfigPath();
+	std::filesystem::path initCachePath();
+	std::filesystem::path resolveCachePath();
+	// 旧版把缩略图放 Roaming\ThumbCache、剪贴板图片放 Roaming\Clipboard；
+	// 统一搬到 %LocalAppData%\SnowAir\Cache 下（Thumb / Clipboard），并改写 local.json
+	// 以及晾衣架数据里的旧绝对路径。只做一次，迁移前备份 local.json。
+	void migrateCacheDirs();
+	void save();
+	// config.json 的兜底：读失败不覆盖、解析失败留现场并回退到上一份可用配置
+	void backupConfigFile();
+	bool restoreFromBackup();
+	void preserveBrokenConfig();
+	// 启动时若发现 OneDrive 等生成的冲突副本（config-电脑名.json / config (1).json）比主配置新，
+	// 采用较新版本（原 config.json 已由 backupConfigFile 保存为 .bak），避免设置回退。
+	void adoptNewerConflictCopy();
+	bool featBool(const wchar_t* key, bool def);
+	void setFeatBool(const wchar_t* key, bool v);
+	int featInt(const wchar_t* key, int def);
+	void setFeatInt(const wchar_t* key, int v);
+	std::wstring featStr(const wchar_t* key, const wchar_t* def);
+	void setFeatStr(const wchar_t* key, const std::wstring& v);
+	JsonArray featArray(const wchar_t* key);
+	void setFeatArray(const wchar_t* key, const JsonArray& arr);
+private:
+	const std::filesystem::path dataPath;
+	const std::filesystem::path configPath;
+	std::filesystem::path cachePath;
+	JsonObject configObj;
+	// 上次成功写入的配置文本；内容未变化时跳过写入
+	std::wstring lastSavedConfig;
+	// 写入失败仅提示一次，避免重复弹窗
+	std::atomic<bool> configSaveWarned{ false };
+	// config.json 这一次没读出来：本次会话只读不写，别拿默认值把用户的文件覆盖掉
+	bool configReadOnly{ false };
+	UINT_PTR hotkeyRetryTimer{ 0 };
+	int hotkeyRetryTick{ 0 };
+	// 全屏窗口检测把全局热键临时摘掉了（退出全屏后自动恢复）
+	bool hotkeysSuppressed_{ false };
+};

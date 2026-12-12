@@ -1,0 +1,8 @@
+ClearDesk 本地硬件电量辅助组件（Windows x64；独立 GPL-3.0-only 可执行文件）。
+
+源代码与许可证随发布包提供。
+
+Build from source in an x64 MSVC Developer PowerShell with Rust and the Windows SDK on PATH:
+cargo build --locked --release --bin x-battery
+
+SHA-256 (x-battery.exe): 335355bec9843f60806b55f384659cd4dfafe5ee656b60efd5e1e79c169fc30f

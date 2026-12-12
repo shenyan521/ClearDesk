@@ -1,0 +1,336 @@
+use super::*;
+
+/// 托盘图标回调消息号。`WM_APP + 100`，避开 nwg 自己用的那些。
+pub(super) const TRAY_CALLBACK_MSG: u32 = 0x8000 + 100;
+/// Taskbar-adjacent strip callback. It routes into the same quick-view popup.
+pub(super) const TASKBAR_CALLBACK_MSG: u32 = 0x8000 + 101;
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct TrayClicks {
+    pub(super) pending: Option<(u32, bool)>,
+    pub(super) pressed_was_open: Option<bool>,
+    pub(super) suppress_release: bool,
+}
+
+impl TrayClicks {
+    pub(super) fn press(&mut self, was_open: bool) {
+        self.pressed_was_open = Some(was_open);
+        self.suppress_release = false;
+    }
+
+    pub(super) fn release(&mut self, timestamp: u32, was_open: bool) -> bool {
+        if self.suppress_release || self.pending.is_some() {
+            return false;
+        }
+        self.pending = Some((timestamp, self.pressed_was_open.take().unwrap_or(was_open)));
+        true
+    }
+
+    pub(super) fn double_click(&mut self, timestamp: u32, interval: u32) -> bool {
+        if self.suppress_release {
+            return false;
+        }
+        let valid = self.pending.take().is_some_and(|(first, _)| {
+            timestamp.wrapping_sub(first) <= interval
+        });
+        self.pressed_was_open = None;
+        self.suppress_release = valid;
+        valid
+    }
+
+    pub(super) fn finish_single(&mut self) -> Option<bool> {
+        self.pending.take().map(|(_, was_open)| was_open)
+    }
+
+    pub(super) fn cancel(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// 自己管的托盘图标。
+///
+/// 为什么不用 nwg 的 `TrayNotification`：它不暴露 `guidItem`，而托盘图标的
+/// 显示/折叠状态 Windows 是按 **exe 路径** 记的 —— MSIX 每次更新换目录，
+/// 系统就当成新程序，又折叠回溢出区（用户报的「更新之后托盘又被折叠」）。
+/// 注册固定 GUID 后系统按 GUID 记，跨版本保持用户的选择。
+/// 托盘诊断日志：只在异常路径写一行，正常时一个字节都不写。
+///
+/// 用户报「没有托盘」时我们这边复现不了 —— Win11 的 shell 会自己清理残留项，
+/// 只有 Win10 才会因为幽灵 GUID 一直拒绝 `NIM_ADD`。把每次添加的落点记下来，
+/// 让用户发一个文件就能定位，不用靠猜。
+pub(super) fn tray_log(line: &str) {
+    let Some(dir) = crate::paths::settings_file().parent().map(|p| p.to_path_buf()) else {
+        return;
+    };
+    let path = dir.join("tray.log");
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<&str> = old.lines().collect();
+    // 只留最近 20 行，避免一个长期开着的程序把日志写成大文件。
+    if lines.len() >= 20 {
+        lines.drain(..lines.len() - 19);
+    }
+    let mut text = lines.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    text.push_str(&format!("{secs} {line}\n"));
+    let _ = crate::paths::write_atomic(&path, text.as_bytes());
+}
+
+pub(super) struct TrayCtl {
+    pub(super) hwnd: win32::Handle,
+    pub(super) enabled: Cell<bool>,
+    pub(super) entries: std::cell::RefCell<Vec<TrayEntry>>,
+}
+
+pub(super) struct TrayEntry {
+    pub(super) present: bool,
+    pub(super) key: String,
+    pub(super) slot: u8,
+    pub(super) id: win32::TrayId,
+    pub(super) icon: win32::Handle,
+    pub(super) signature: String,
+    pub(super) tip: String,
+}
+
+fn number_reading<'a>(reading: Option<&'a crate::device::DeviceReading>, cfg: &Settings)
+    -> Option<&'a crate::device::DeviceReading> {
+    reading.filter(|r| cfg.tray_icon_style == crate::settings::TrayIconStyle::BatteryNumber
+        && r.display_percent().is_some())
+}
+
+impl TrayCtl {
+    pub(super) fn new(hwnd: win32::Handle) -> Self {
+        Self {
+            hwnd,
+            enabled: Cell::new(false),
+            entries: Default::default(),
+        }
+    }
+
+    pub(super) fn set_visibility(&self, enabled: bool) {
+        self.enabled.set(enabled);
+        if !enabled {
+            for entry in self.entries.borrow_mut().drain(..) {
+                win32::tray_remove(self.hwnd, entry.id);
+                unsafe {
+                    win32::DestroyIcon(entry.icon);
+                }
+            }
+        }
+    }
+
+    pub(super) fn sync(&self, readings: &[crate::device::DeviceReading], cfg: &Settings) {
+        self.sync_with(readings, cfg,
+            |id, icon, tip| win32::tray_update(self.hwnd, id, Some(icon), Some(tip)),
+            |icon, tip, slot| {
+                let result = win32::tray_add(self.hwnd, TRAY_CALLBACK_MSG, icon, tip, slot);
+                if result.is_none() { tray_log("add failed"); }
+                result
+            });
+    }
+
+    fn sync_with(&self, readings: &[crate::device::DeviceReading], cfg: &Settings,
+        mut update: impl FnMut(win32::TrayId, win32::Handle, &str) -> bool,
+        mut add: impl FnMut(win32::Handle, &str, u8) -> Option<win32::TrayId>) {
+        self.set_visibility(true);
+        let wanted = vec![cfg.tray_device.clone().unwrap_or_default()];
+        let mut entries = self.entries.borrow_mut();
+        for key in wanted {
+            let reading = readings.iter().find(|r| r.key == key);
+            let pref = cfg.tray_for(&key);
+            let content = crate::tray_prefs::TrayContent::Number;
+            let tip = reading
+                .map(|r| {
+                    format!(
+                        "{} · {}{}",
+                        cfg.device_name(r),
+                        r.battery.as_ref().and_then(|battery| battery.display_percent()).map(|level| level.label(true))
+                            .or_else(|| r.coarse_level().map(|level| crate::i18n::battery_level(level).to_string()))
+                            .unwrap_or_else(|| crate::tr!("电量未知").to_string()),
+                        if r.is_discovering() {
+                            crate::ui::feedback::text("（正在确认连接与电量）", " (checking connection and battery)")
+                        } else if !r.connected {
+                            crate::tr!("（上次记录，未连接）")
+                        } else if r.quality == crate::device::ReadingQuality::Cached {
+                            crate::tr!("（上次记录，等待更新）")
+                        } else if r.quality == crate::device::ReadingQuality::Stale {
+                            crate::tr!("（上次记录已过期）")
+                        } else if r.is_charging() {
+                            crate::tr!("（充电中）")
+                        } else {
+                            ""
+                        }
+                    )
+                })
+                .unwrap_or_else(|| {
+                    if cfg.tray_device.is_some() && !readings.is_empty() {
+                        format!("{} · {}", cfg.tray_name(), crate::tr!("未连接"))
+                    } else {
+                        crate::tr!("X-Battery · 打开设备页面").to_string()
+                    }
+                });
+            let signature = format!(
+                "{:?}:{pref:?}:{content:?}:{:?}:{}:{}:{tip}",
+                reading,
+                cfg.tray_icon_style,
+                crate::tray_icon::icon_size(),
+                crate::autostart::system_uses_light_theme()
+            );
+            if entries
+                .iter()
+                .any(|entry| entry.present && entry.key == key && entry.signature == signature)
+            {
+                continue;
+            }
+            let app_icon = || {
+                let h = win32::load_app_icon(crate::tray_icon::icon_size());
+                if h.is_null() {
+                    crate::tray_icon::render_unknown()
+                } else {
+                    Some(h)
+                }
+            };
+            let icon = if let Some(r) = number_reading(reading, cfg) {
+                crate::tray_icon::render_device(
+                    r.display_percent(),
+                    r.is_charging(),
+                    cfg.device_kind(r),
+                    content,
+                )
+            } else {
+                app_icon()
+            };
+            let Some(icon) = icon else { continue };
+            if let Some(entry) = entries.first_mut() {
+                let updated = entry.present && update(entry.id, icon, &tip);
+                let added = if updated { None } else {
+                    add(icon, &tip, entry.slot)
+                };
+                entry.present = updated || added.is_some();
+                if let Some(id) = added { entry.id = id; }
+                if entry.present {
+                    unsafe {
+                        win32::DestroyIcon(entry.icon);
+                    }
+                    entry.key = key;
+                    entry.icon = icon;
+                    entry.signature = signature;
+                    entry.tip = tip;
+                } else {
+                    unsafe {
+                        win32::DestroyIcon(icon);
+                    }
+                }
+            } else {
+                // Mock runs have a separate mutex; also keep their tray GUID
+                // separate so previewing cannot replace the real app's entry.
+                let slot = if crate::mock::enabled() { 128 } else { 0 };
+                if let Some(id) = add(icon, &tip, slot) {
+                    entries.push(TrayEntry {
+                        present: true,
+                        key,
+                        slot,
+                        id,
+                        icon,
+                        signature,
+                        tip,
+                    });
+                } else {
+                    unsafe {
+                        win32::DestroyIcon(icon);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn available(&self) -> bool {
+        self.enabled.get() && self.entries.borrow().iter().any(|entry| entry.present)
+    }
+
+    pub(super) fn device_for_callback(&self, wp: usize, lp: isize) -> Option<String> {
+        let v4 = (lp as u32) >> 16;
+        let uid = if v4 != 0 { v4 } else { wp as u32 };
+        self.entries
+            .borrow()
+            .iter()
+            .find(|e| e.present && e.id.uid == uid)
+            .map(|e| e.key.clone())
+    }
+
+    pub(super) fn re_add(&self) {
+        for entry in self.entries.borrow_mut().iter_mut() {
+            entry.present = false;
+            if let Some(id) = win32::tray_add(
+                self.hwnd,
+                TRAY_CALLBACK_MSG,
+                entry.icon,
+                &entry.tip,
+                entry.slot,
+            ) {
+                entry.id = id;
+                entry.present = true;
+            }
+        }
+    }
+}
+
+impl std::ops::Drop for TrayCtl {
+    fn drop(&mut self) {
+        self.set_visibility(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::device::{Battery, DeviceReading, ReadingQuality};
+
+    #[test]
+    fn failed_registration_retries_and_failed_update_does_not_claim_an_entry_exists() {
+        let tray = TrayCtl::new(std::ptr::null_mut());
+        let mut cfg = Settings::default();
+        let id = |slot| win32::TrayId { guid: win32::tray_guid_at(slot), uid: 500 + u32::from(slot), uses_guid: false };
+        tray.sync_with(&[], &cfg, |_, _, _| panic!("no registered icon"), |_, _, _| None);
+        assert!(!tray.available());
+        tray.sync_with(&[], &cfg, |_, _, _| panic!("add retry required"), |_, _, slot| Some(id(slot)));
+        assert!(tray.available());
+        tray.sync_with(&[], &cfg, |_, _, _| panic!("unchanged registered icon"), |_, _, _| panic!("no duplicate"));
+        cfg.tray_icon_style = crate::settings::TrayIconStyle::BatteryNumber;
+        tray.sync_with(&[], &cfg, |_, _, _| false, |_, _, _| None);
+        assert!(!tray.available());
+        // Return to the old signature: it must still retry, despite cached pixels.
+        cfg.tray_icon_style = crate::settings::TrayIconStyle::AppIcon;
+        tray.sync_with(&[], &cfg, |_, _, _| panic!("lost icon requires add"), |_, _, slot| Some(id(slot)));
+        assert!(tray.available());
+    }
+
+    #[test]
+    fn digits_return_after_unknown_or_disconnected_device_recovers_including_zero() {
+        let mut cfg = Settings::default();
+        let mut reading = DeviceReading { connected: true, quality: ReadingQuality::Live,
+            battery: Some(Battery { percent: Some(42), estimated_percent: None, charging: None,
+                voltage_mv: None, approximate: false, level: None }), ..Default::default() };
+        assert!(number_reading(Some(&reading), &cfg).is_none());
+        cfg.tray_icon_style = crate::settings::TrayIconStyle::BatteryNumber;
+        assert!(number_reading(Some(&reading), &cfg).is_some());
+        for quality in [ReadingQuality::Unavailable, ReadingQuality::Stale, ReadingQuality::Discovering] {
+            reading.quality = quality;
+            assert!(number_reading(Some(&reading), &cfg).is_none());
+        }
+        reading.quality = ReadingQuality::Live;
+        reading.connected = false;
+        assert!(number_reading(Some(&reading), &cfg).is_none());
+        reading.connected = true;
+        reading.battery.as_mut().unwrap().percent = Some(0);
+        assert_eq!(number_reading(Some(&reading), &cfg).unwrap().display_percent().unwrap().value, 0);
+        reading.battery = None;
+        assert!(number_reading(Some(&reading), &cfg).is_none());
+        assert!(number_reading(None, &cfg).is_none());
+    }
+}

@@ -1,0 +1,8 @@
+1.5.17
+
+- Keep the tray available with an app icon or battery digits. New settings default to the app icon plus taskbar battery display. Fall back to the app icon when a percentage is unavailable, and open Home from the tray menu.
+- Hide the taskbar battery strip when no selected device is confirmed connected. Show an icon and dash for connected devices with unknown battery levels.
+- Correct the MCHOSE K99 V3 battery field and suppress potentially frozen readings on external power.
+- Add read-only battery paths for VIKA MAX102, NuPhy WH80, Kick75 IO, WOBKEY Rainy75 V2, and additional MCHOSE keyboard, mouse, and headset receivers.
+- Estimate percentages from Logitech HID++ voltage readings when not charging. Correct the battery interfaces and naming of Endgame Gear WE receivers.
+- New protocol paths still need feedback from matching hardware, firmware, and connection modes.

@@ -1,0 +1,24 @@
+[package]
+name = "clipboardx-app"
+version = "0.4.0"
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+
+[lib]
+name = "clipboardx_app"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+clipboardx-model.workspace = true
+clipboardx-core.workspace = true
+clipboardx-storage.workspace = true
+clipboardx-platform.workspace = true
+clipboardx-ocr.workspace = true
+gpui-kit.workspace = true
+rust-i18n.workspace = true
+tracing.workspace = true
+serde_json.workspace = true
