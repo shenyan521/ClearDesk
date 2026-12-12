@@ -1,6 +1,6 @@
-# ClearDesk 0.01
+# ClearDesk 0.02
 
-[下载 Windows x64 安装程序](https://github.com/shenyan521/ClearDesk/releases/latest/download/ClearDesk-0.01-windows-x64-setup.exe) · [版本记录](https://github.com/shenyan521/ClearDesk/releases)
+[下载 Windows x64 安装程序](https://github.com/shenyan521/ClearDesk/releases/latest/download/ClearDesk-0.02-windows-x64-setup.exe) · [版本记录](https://github.com/shenyan521/ClearDesk/releases)
 
 基于 Rust、Win32、Direct2D 与 DirectComposition 的 Windows 桌面工具，支持快捷搜索、桌面整理、Dock、截图翻译与 OCR、剪贴板和外设电量。
 
@@ -9,6 +9,8 @@
 按 **Alt + 空格** 或双击 **Ctrl** 呼出搜索条，输入文件名、拼音或首字母。按 Tab 切换全部、应用、文件夹、文档和图片，按 ↑ / ↓ 选择，Enter 打开，Ctrl + Enter 打开所在目录，Esc 关闭。
 
 在 **设置 → 常规 → 快捷搜索** 中录制组合键、关闭双击 Ctrl、选择宽度、每页条数和深浅色，或添加一个搜索目录。Alt + 空格会占用 Windows 窗口菜单快捷键，需要保留该菜单时请改键。
+
+输入 `微信`、`weixin` 或 `wx` 都能找到微信。结果显示 Windows 图标，快捷方式标题隐藏 `.lnk`，下方保留完整路径。完整名称优先于前缀和其他部分匹配。匹配程度相同时，默认优先显示个人桌面和公共桌面上的项目。可在 **设置 → 常规 → 快捷搜索 → 搜索结果优先级** 改为「开始菜单优先」「应用优先」或「按名称匹配」。
 
 默认搜索开始菜单、桌面、文档、下载和图片。每次打开时在后台读取目录，最多处理 10 万项，跳过隐藏、系统和重解析项。仅匹配名称，关闭后释放索引。
 
@@ -34,7 +36,7 @@ AI 客户端使用 [ClearDesk MCP](docs/MCP.md)。默认只读，桌面修改与
 cargo build --locked --release -p pecofence -p pecofence-cli -p cleardesk-mcp
 ```
 
-输出位于 Cargo 目标目录的 `release` 下。使用 Inno Setup 6 和 `scripts/make-installer.ps1 -LocalUnsigned -CapturePluginDir <插件目录>` 构建安装包。插件目录需包含 `ocr-runtime`、`ocr-models` 和 `translate`，具体文件见脚本中的清单。产品版本由 `VERSION` 指定，Cargo 使用对应的三段式版本 `0.0.1`。
+输出位于 Cargo 目标目录的 `release` 下。使用 Inno Setup 6 和 `scripts/make-installer.ps1 -LocalUnsigned -CapturePluginDir <插件目录>` 构建安装包。插件目录需包含 `ocr-runtime`、`ocr-models` 和 `translate`，具体文件见脚本中的清单。产品版本由 `VERSION` 指定，Cargo 使用对应的三段式版本 `0.0.2`。
 
 ## 清理构建产物
 

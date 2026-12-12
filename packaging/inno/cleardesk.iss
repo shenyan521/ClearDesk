@@ -26,7 +26,7 @@
   #define SetupIconFile "..\..\crates\app\assets\geyu.ico"
 #endif
 
-#define NumericVersion "0.0.1.0"
+#define NumericVersion "0.0.2.0"
 
 [Setup]
 AppId={#AppId}

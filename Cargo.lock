@@ -1001,7 +1001,7 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "cleardesk-clipboard"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "clipboardx-app",
  "pecofence-core",
@@ -1012,7 +1012,7 @@ dependencies = [
 
 [[package]]
 name = "cleardesk-mcp"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "pecofence-ipc",
  "serde_json",
@@ -5031,7 +5031,7 @@ dependencies = [
 
 [[package]]
 name = "pecofence"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "cleardesk-clipboard",
  "pecofence-core",
@@ -5050,7 +5050,7 @@ dependencies = [
 
 [[package]]
 name = "pecofence-cli"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "clap",
  "pecofence-core",
@@ -5063,7 +5063,7 @@ dependencies = [
 
 [[package]]
 name = "pecofence-core"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "pinyin",
  "schemars",
@@ -5074,7 +5074,7 @@ dependencies = [
 
 [[package]]
 name = "pecofence-ipc"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "pecofence-core",
  "pecofence-platform",
@@ -5086,7 +5086,7 @@ dependencies = [
 
 [[package]]
 name = "pecofence-platform"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "pecofence-core",
  "serde_json",
@@ -5101,7 +5101,7 @@ dependencies = [
 
 [[package]]
 name = "pecofence-render"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "bezier_easing",
  "pecofence-core",
