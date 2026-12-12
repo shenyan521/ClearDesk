@@ -1,0 +1,18 @@
+[package]
+name = "pecofence-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pinyin = { version = "0.11", default-features = false, features = ["plain", "heteronym"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { workspace = true }
+schemars = { workspace = true, optional = true }
+
+[features]
+schema = ["dep:schemars"]
+
+[lints]
+workspace = true

@@ -1,0 +1,28 @@
+--out crates/platform/src/media_bindings.rs
+--flat --dead-code
+
+// Windows System Media Transport Controls (SMTC) for the desktop Media widget (`media.rs`).
+--filter
+    Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSessionManagerStatics.RequestAsync
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSessionManager.GetCurrentSession
+    Windows.Media.Control.GlobalSystemMediaTransportControlsSession
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSession.SourceAppUserModelId
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSession.TryGetMediaPropertiesAsync
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSession.GetPlaybackInfo
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSession.GetTimelineProperties
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSession.TryTogglePlayPauseAsync
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSession.TrySkipNextAsync
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSession.TrySkipPreviousAsync
+    Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSessionMediaProperties.Title
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSessionMediaProperties.Artist
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSessionMediaProperties.AlbumTitle
+    Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackInfo
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSessionPlaybackInfo.PlaybackStatus
+    Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus
+    Windows.Media.Control.GlobalSystemMediaTransportControlsSessionTimelineProperties
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSessionTimelineProperties.Position
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSessionTimelineProperties.StartTime
+    Windows.Media.Control.IGlobalSystemMediaTransportControlsSessionTimelineProperties.EndTime
+    Windows.Foundation.TimeSpan

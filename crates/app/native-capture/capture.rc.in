@@ -1,0 +1,4 @@
+icon.ttf RCDATA "capture-assets/SnowAirIcons.ttf"
+zh-CN RCDATA "capture-assets/lang.zh-CN.json"
+en-US RCDATA "capture-assets/lang.en-US.json"
+about RCDATA "capture-assets/About.png"

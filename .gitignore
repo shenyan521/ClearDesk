@@ -1,0 +1,32 @@
+# Build outputs and local application data
+/target/
+/third_party/snowair/Native/x64/
+/dist/
+/config/
+**/__pycache__/
+*.pyc
+*.pdb
+*.dmp
+*.log
+
+# Local experiments, downloaded references and captures
+/.cache/
+**/.cache/
+**/.capture/
+
+# Local editor and credential files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# MSIX test-signing material
+*.pfx
+*.cer
+
+# Agent session files
+.claude/
+/.tools/

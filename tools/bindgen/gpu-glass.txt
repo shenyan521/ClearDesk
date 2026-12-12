@@ -1,0 +1,18 @@
+--out crates/render/src/gpu_bindings.rs
+--flat --dead-code
+--filter
+    ID2D1Device
+    ID2D1DeviceContext
+    ID2D1Brush
+    ID2D1Layer
+    D2D1_LAYER_PARAMETERS1
+    D2D_RECT_F
+    IDXGIDevice
+    IDXGIDevice3
+    IDXGIAdapter
+    DXGI_ADAPTER_DESC
+    IDXGIAdapter3
+    DXGI_QUERY_VIDEO_MEMORY_INFO
+    DXGI_MEMORY_SEGMENT_GROUP_LOCAL
+    DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL
+    ID3D11Device
