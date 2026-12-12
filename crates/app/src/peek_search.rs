@@ -2,16 +2,18 @@
 //! The EDIT keeps Windows IME, selection and clipboard behaviour; result data comes
 //! from the app's existing in-memory fence items, without filesystem work on input.
 
-use pecofence_platform::popup_paint::mix_color as blend_colorref;
 use crate::commands::{Command, CommandQueue};
+use crate::icons::{IconCache, Lookup, WM_APP_ICON_READY};
 use pecofence_platform::paint::{self, Font};
-use pecofence_platform::popup_paint::Canvas;
+use pecofence_platform::popup_paint::{Bitmap, Canvas, mix_color as blend_colorref};
 use pecofence_platform::window::{
     self, ClassOptions, MessageHandler, Window, WindowBuilder, WindowClass, style,
 };
 use pecofence_platform::{HWND, RECT, desktop, dwm, edit, fonts, monitors, msg, sysparams};
 use pecofence_render::motion::{Curve, Fades, Tween};
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const fn colorref(r: u8, g: u8, b: u8) -> u32 {
@@ -89,6 +91,52 @@ const EDIT_H: f32 = 26.0;
 pub struct SearchResult {
     pub name: String,
     pub detail: String,
+    pub icon_path: Option<PathBuf>,
+}
+
+const ICON_DIP: f32 = 26.0;
+const ICON_RETRY_TIMER: usize = 26;
+
+struct PageIcons {
+    cache: IconCache,
+    bitmaps: HashMap<PathBuf, Bitmap>,
+    size: u32,
+}
+
+impl PageIcons {
+    fn new(hwnd: HWND) -> Self {
+        Self {
+            cache: IconCache::transient(hwnd),
+            bitmaps: HashMap::new(),
+            size: 0,
+        }
+    }
+
+    fn update(&mut self, rows: &[SearchResult], dpi: u32) {
+        let size = px(ICON_DIP, dpi) as u32;
+        if self.size != size {
+            self.size = size;
+            self.bitmaps.clear();
+        }
+        self.bitmaps
+            .retain(|path, _| rows.iter().any(|r| r.icon_path.as_ref() == Some(path)));
+        let mut needed = HashSet::new();
+        for path in rows.iter().filter_map(|r| r.icon_path.as_ref()) {
+            // A shortcut and its containing folder may have identical display labels.
+            let key = pecofence_core::IconKey::ByContent {
+                path: path.to_string_lossy().to_lowercase(),
+                mtime: 0,
+            };
+            needed.insert(self.cache.draw_key(&key, size));
+            if !self.bitmaps.contains_key(path)
+                && let Lookup::Ready(Some(image)) = self.cache.get(&key, path, size, dpi, true)
+                && let Ok(bitmap) = Bitmap::from_bgra(&image.bgra, image.width, image.height)
+            {
+                self.bitmaps.insert(path.clone(), bitmap);
+            }
+        }
+        self.cache.retain_needed(&needed);
+    }
 }
 
 fn px(dip: f32, dpi: u32) -> i32 {
@@ -186,6 +234,7 @@ struct Session {
     name_font: Font,
     small_font: Font,
     results: Vec<SearchResult>,
+    icons: PageIcons,
     selected: usize,
     hover: Option<usize>,
     capacity: usize,
@@ -284,6 +333,22 @@ fn open_box(text:&str,queue:CommandQueue,dark:bool,launcher:bool,width:f32,limit
                 Some(0)
             }
             msg::WM_ERASEBKGND => Some(1),
+            WM_APP_ICON_READY | msg::WM_TIMER if message == WM_APP_ICON_READY || wp == ICON_RETRY_TIMER => {
+                ACTIVE.with(|a| {
+                    let Ok(mut active) = a.try_borrow_mut() else { return };
+                    let Some(s) = active.as_mut().filter(|s| s.window.hwnd() == hwnd) else { return };
+                    if s.icons.cache.drain_results() != 0 {
+                        let page = s.page();
+                        s.icons.update(&s.results[page], s.dpi);
+                        paint::invalidate(hwnd);
+                    }
+                    window::kill_timer(hwnd, ICON_RETRY_TIMER);
+                    if let Some(delay) = s.icons.cache.flush_retries() {
+                        window::set_timer(hwnd, ICON_RETRY_TIMER, delay.as_millis().max(1) as u32);
+                    }
+                });
+                Some(0)
+            }
             msg::WM_DPICHANGED => {
                 relayout(hwnd, (wp & 0xffff) as u32);
                 Some(0)
@@ -487,6 +552,7 @@ fn open_box(text:&str,queue:CommandQueue,dark:bool,launcher:bool,width:f32,limit
             name_font: Font::new(fonts::cjk_ui_face(), 13.5, dpi),
             small_font: Font::new(fonts::cjk_ui_face(), 11.0, dpi),
             results: Vec::new(),
+            icons: PageIcons::new(hwnd),
             selected: 0,
             hover: None,
             launcher, width, limit, scope: 0, status: "正在读取目录…",
@@ -553,6 +619,8 @@ fn relayout(hwnd: HWND, dpi: u32) {
         s.monitor = monitor;
         let free = work.bottom - work.top - px(s.header() + LIST_PAD * 2.0 + if s.launcher { FOOTER } else { 0.0 }, dpi);
         s.capacity = ((free.max(0) / px(ROW, dpi)) as usize).min(s.limit);
+        let page = s.page();
+        s.icons.update(&s.results[page], dpi);
         let now = Instant::now();
         let target_h = s.height();
         let d_h = s.dur(Duration::from_millis(220));
@@ -707,26 +775,24 @@ fn paint_box(hwnd: HWND) {
             for (row, index) in page.enumerate() {
                 let item = &s.results[index];
                 let y = list_top + row as f32 * ROW;
-                let glyph = if item.detail.starts_with("图片  ·") {
-                    "\u{EB9F}"
-                } else if item.detail.starts_with("应用  ·") {
-                    "\u{ECAA}"
-                } else if item.detail.contains("文件夹") || item.detail.contains("目录") {
-                    "\u{E8B7}"
+                if let Some(bitmap) = item.icon_path.as_ref().and_then(|p| s.icons.bitmaps.get(p)) {
+                    let top = y + (ROW - ICON_DIP) * 0.5;
+                    c.icon([22.0, top, 22.0 + ICON_DIP, top + ICON_DIP], bitmap);
                 } else {
-                    "\u{E8A5}"
-                };
-                c.text(
-                    [24.0, y + 10.0, 46.0, y + 44.0],
-                    glyph,
-                    &s.glyph_font,
-                    if index == s.selected {
-                        palette.accent
+                    let glyph = if item.detail.starts_with("图片  ·") {
+                        "\u{EB9F}"
+                    } else if item.detail.starts_with("应用  ·") {
+                        "\u{ECAA}"
+                    } else if item.detail.contains("文件夹") || item.detail.contains("目录") {
+                        "\u{E8B7}"
                     } else {
-                        palette.muted
-                    },
-                    false,
-                );
+                        "\u{E8A5}"
+                    };
+                    c.text_centered(
+                        [22.0, y, 48.0, y + ROW], glyph, &s.glyph_font,
+                        if index == s.selected { palette.accent } else { palette.muted },
+                    );
+                }
                 c.text(
                     [56.0, y + 5.0, w - 20.0, y + 29.0],
                     &item.name,
@@ -871,6 +937,42 @@ pub fn close() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_icons_follow_paths_across_page_and_dpi_changes() {
+        let class = WindowClass::register("ClearDesk.SearchIconTest", ClassOptions::default()).unwrap();
+        let window = WindowBuilder::new(&class)
+            .style(style::POPUP)
+            .create(Box::new(|_, _, _, _| None))
+            .unwrap();
+        let mut icons = PageIcons::new(window.hwnd());
+        let exe = std::env::current_exe().unwrap();
+        let folder = exe.parent().unwrap().to_path_buf();
+        let rows = [exe.clone(), folder.clone()].map(|path| SearchResult {
+            name: "Same label".into(),
+            detail: String::new(),
+            icon_path: Some(path),
+        });
+        let mut load = |page: &[SearchResult], dpi| {
+            icons.update(page, dpi);
+            let until = Instant::now() + Duration::from_secs(5);
+            while icons.bitmaps.len() < page.len() {
+                assert!(Instant::now() < until, "shell icon did not arrive");
+                std::thread::sleep(Duration::from_millis(10));
+                icons.cache.drain_results();
+                icons.cache.flush_retries();
+                icons.update(page, dpi);
+            }
+            assert_eq!(icons.bitmaps.len(), page.len());
+            for row in page {
+                assert!(icons.bitmaps.contains_key(row.icon_path.as_ref().unwrap()));
+            }
+        };
+        load(&rows, 96);
+        load(&rows[1..], 96);
+        load(&rows[..1], 144);
+        load(&[], 144);
+    }
 
     #[test]
     fn search_popup_fits_a_portrait_high_dpi_work_area() {

@@ -216,6 +216,11 @@ pub const GENERAL_SECTIONS: &[SectionSpec] = &[
             RowSpec::toggle("launcher.enabled", "启用快捷搜索", true),
             RowSpec::toggle("launcher.doubleCtrl", "双击 Ctrl 呼出", true),
             RowSpec::toggle("launcher.commonFolders", "搜索文档、下载和图片", true),
+            RowSpec::combo(
+                "launcher.priority", "搜索结果优先级",
+                &[("desktop", "桌面优先"), ("startMenu", "开始菜单优先"), ("apps", "应用优先"), ("name", "按名称匹配")],
+                "desktop",
+            ),
             RowSpec::int_combo("launcher.width", "搜索条宽度", &[(520,"紧凑 · 520"),(680,"标准 · 680"),(840,"宽屏 · 840")], 680.0),
             RowSpec::int_combo("launcher.rows", "每页结果", &[(4,"4 条"),(6,"6 条"),(8,"8 条"),(10,"10 条")], 6.0),
             RowSpec::combo("launcher.theme", "搜索条外观", &[("auto","跟随应用"),("light","浅色"),("dark","深色")], "auto"),

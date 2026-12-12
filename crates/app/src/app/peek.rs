@@ -451,7 +451,11 @@ impl App {
                 Some(path) => format!("{} · {}", fence.title, path),
                 None => fence.title.clone(),
             };
-            Some(crate::peek_search::SearchResult { name: item.display_name.clone(), detail })
+            Some(crate::peek_search::SearchResult {
+                name: item.display_name.clone(),
+                detail,
+                icon_path: item.key.as_path().map(std::path::PathBuf::from),
+            })
         }).collect();
         crate::peek_search::set_results(results, self.peek_hit, searching);
     }

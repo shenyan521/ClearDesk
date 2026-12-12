@@ -37,6 +37,25 @@ impl QueryMatcher {
         self.terms.is_empty()
     }
 
+    /// Rank a matched filename stem just as a literal name: exact, prefix, infix.
+    pub(crate) fn phonetic_rank(&self, stem: &str) -> u8 {
+        let [term] = self.terms.as_slice() else {
+            return 2;
+        };
+        let Some(term) = term.pinyin_term.as_deref() else {
+            return 2;
+        };
+        let parts = segments(stem);
+        let abbreviated = initials(&parts, 0, term);
+        if (abbreviated && parts.len() == term.len()) || spells(&parts, 0, term, true) {
+            0
+        } else if abbreviated || spells(&parts, 0, term, false) {
+            1
+        } else {
+            2
+        }
+    }
+
     fn matches(&self, text: &str) -> bool {
         if self.terms.is_empty() {
             return true;
@@ -77,7 +96,9 @@ impl QueryMatcher {
                 return false;
             };
             let segments = pinyin.get_or_insert_with(|| segments(text));
-            if !(0..segments.len()).any(|i| spells(segments, i, pt) || initials(segments, i, pt)) {
+            if !(0..segments.len())
+                .any(|i| spells(segments, i, pt, false) || initials(segments, i, pt))
+            {
                 return false;
             }
         }
@@ -150,12 +171,17 @@ fn segments(text: &str) -> Vec<Segment> {
     out
 }
 /// Does `term` spell out the readings from segment `i` on? It may end inside a reading.
-fn spells(s: &[Segment], i: usize, term: &str) -> bool {
+fn spells(s: &[Segment], i: usize, term: &str, exact: bool) -> bool {
     let Some(seg) = s.get(i) else {
         return false;
     };
     let try_reading = |r: &str| {
-        r.starts_with(term) || (term.starts_with(r) && spells(s, i + 1, &term[r.len()..]))
+        if r.starts_with(term) {
+            !exact || (r == term && i + 1 == s.len())
+        } else {
+            term.strip_prefix(r)
+                .is_some_and(|rest| spells(s, i + 1, rest, exact))
+        }
     };
     match seg {
         Segment::Han(readings) => readings.iter().any(|r| try_reading(r)),

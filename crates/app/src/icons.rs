@@ -184,6 +184,14 @@ pub struct IconCache {
 }
 
 impl IconCache {
+    /// Search results live only as long as their popup. Don't persist file paths or icons.
+    pub fn transient(notify: HWND) -> Self {
+        Self {
+            disk_checked: true,
+            ..Self::new(notify)
+        }
+    }
+
     /// Creates an icon cache whose STA worker threads spawn lazily on the first extraction request;
     /// results wake `notify` with `WM_APP_ICON_READY`.
     pub fn new(notify: HWND) -> Self {

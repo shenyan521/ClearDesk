@@ -7,6 +7,17 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum Priority {
+    #[default]
+    Desktop,
+    StartMenu,
+    Apps,
+    Name,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, rename_all = "camelCase")]
@@ -17,6 +28,7 @@ pub struct LauncherSettings {
     pub width: u32,
     pub rows: u32,
     pub theme: String,
+    pub priority: Priority,
     pub common_folders: bool,
     pub folder: String,
 }
@@ -29,6 +41,7 @@ impl Default for LauncherSettings {
             width: 680,
             rows: 6,
             theme: "auto".into(),
+            priority: Priority::Desktop,
             common_folders: true,
             folder: String::new(),
         }
@@ -53,6 +66,22 @@ pub struct Hit {
     pub kind: usize,
 }
 pub const TYPES: [&str; 5] = ["全部", "应用", "文件夹", "文档", "图片"];
+impl Hit {
+    pub fn label(&self) -> &str {
+        if self.kind == 1
+            && self
+                .path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+        {
+            self.name
+                .rsplit_once('.')
+                .map_or(&self.name, |(stem, _)| stem)
+        } else {
+            &self.name
+        }
+    }
+}
 fn classify(path: &Path, dir: bool) -> usize {
     if dir {
         return 2;
@@ -136,6 +165,17 @@ pub fn scan(
 }
 
 pub fn find(index: &[Hit], query: &str, kind: usize) -> Vec<Hit> {
+    find_ranked(index, query, kind, Priority::Apps, &[])
+}
+
+/// `preferred` contains known folders resolved by the platform, including redirected desktops.
+pub fn find_ranked(
+    index: &[Hit],
+    query: &str,
+    kind: usize,
+    priority: Priority,
+    preferred: &[PathBuf],
+) -> Vec<Hit> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Vec::new();
@@ -150,23 +190,26 @@ pub fn find(index: &[Hit], query: &str, kind: usize) -> Vec<Hit> {
         if !matcher.matches_with_scratch(&h.name, &mut scratch) {
             continue;
         }
-        let name = h.name.to_lowercase();
-        let rank = if name == q || name.strip_suffix(".lnk") == Some(q.as_str()) {
+        let name = h.label().to_lowercase();
+        let rank = if name == q || h.name.eq_ignore_ascii_case(&q) {
             0
         } else if name.starts_with(&q) {
             1
-        } else if name.contains(&q) {
-            2
         } else {
-            3
+            matcher.phonetic_rank(&name)
         };
-        hits.push((rank, h));
+        let favored = match priority {
+            Priority::Desktop => preferred
+                .iter()
+                .any(|root| h.path.parent() == Some(root.as_path())),
+            Priority::StartMenu => preferred.iter().any(|root| h.path.starts_with(root)),
+            Priority::Apps => h.kind == 1,
+            Priority::Name => false,
+        };
+        let app_first = priority != Priority::Name && h.kind == 1;
+        hits.push(((rank, !favored, !app_first, name.chars().count(), name), h));
     }
-    hits.sort_unstable_by(|(a, x), (b, y)| {
-        a.cmp(b)
-            .then_with(|| x.name.len().cmp(&y.name.len()))
-            .then_with(|| x.path.cmp(&y.path))
-    });
+    hits.sort_unstable_by(|(a, x), (b, y)| a.cmp(b).then_with(|| x.path.cmp(&y.path)));
     hits.into_iter().take(100).map(|(_, h)| h.clone()).collect()
 }
 
@@ -201,8 +244,58 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn wechat_priority_applies_to_full_names_pinyin_and_initials() {
+        let desktop = PathBuf::from("redirected/桌面");
+        let menu = PathBuf::from("Programs");
+        let app = desktop.join("微信.LNK");
+        let link = menu.join("微信/微信.lnk");
+        let index = [
+            (menu.join("微信"), 2),
+            (link.clone(), 1),
+            (desktop.join("卸载微信.lnk"), 1),
+            (desktop.join("微信助手.lnk"), 1),
+            (app.clone(), 1),
+            (desktop.join("文档/微信.lnk"), 1),
+        ]
+        .into_iter()
+        .map(|(path, kind)| Hit {
+            name: path.file_name().unwrap().to_str().unwrap().into(),
+            path,
+            kind,
+        })
+        .collect::<Vec<_>>();
+        for q in ["微信", "weixin", "WX", "wei x"] {
+            let hits = find_ranked(
+                &index,
+                q,
+                0,
+                Priority::Desktop,
+                std::slice::from_ref(&desktop),
+            );
+            assert_eq!(hits[0].path, app, "{q}");
+            assert_eq!(hits[0].label(), "微信");
+            assert_eq!(
+                find_ranked(
+                    &index,
+                    q,
+                    0,
+                    Priority::StartMenu,
+                    std::slice::from_ref(&menu)
+                )[0]
+                .path,
+                link
+            );
+            assert_eq!(find(&index, q, 2)[0].path, menu.join("微信"));
+        }
+        assert_eq!(find_ranked(&index, "wx", 0, Priority::Name, &[])[0].kind, 2);
+        assert_eq!(find(&index, "wx", 0)[0].kind, 1);
+    }
+
+    #[test]
     fn defaults_and_custom_bindings() {
         let mut config: LauncherSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(config.priority, Priority::Desktop);
+        config.priority = Priority::StartMenu;
         assert_eq!(config.shortcut(), Ok(Some(Hotkey::new(1, 32))));
         assert!(config.double_ctrl);
         config.hotkey = "Ctrl+C".into();

@@ -1,7 +1,7 @@
 //! Quick search has its own session. It never floats fences or changes tabs.
 use super::*;
 use crate::peek_search::{self, SearchResult};
-use pecofence_core::launcher::{self, Hit, LauncherSettings};
+use pecofence_core::launcher::{self, Hit, LauncherSettings, Priority};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc,
@@ -30,27 +30,34 @@ pub(super) struct Search {
     kind: usize,
     hits: Vec<Hit>,
     selected: usize,
+    user_selected: bool,
 }
 impl Drop for Search {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
     }
 }
-fn roots(settings: &LauncherSettings) -> Vec<PathBuf> {
-    let mut paths = Vec::new();
+fn roots(settings: &LauncherSettings) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let desktops: Vec<_> = [shell::user_desktop(), shell::public_desktop()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut menus = Vec::new();
+    for key in ["APPDATA", "ProgramData"] {
+        if let Some(base) = std::env::var_os(key) {
+            menus.push(PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs"));
+        }
+    }
+    let preferred = match settings.priority {
+        Priority::Desktop => desktops.clone(),
+        Priority::StartMenu => menus.clone(),
+        _ => vec![],
+    };
+    let mut paths = desktops;
+    paths.extend(menus);
     if !settings.folder.is_empty() {
         paths.push(PathBuf::from(&settings.folder));
     }
-    for key in ["APPDATA", "ProgramData"] {
-        if let Some(base) = std::env::var_os(key) {
-            paths.push(PathBuf::from(base).join("Microsoft/Windows/Start Menu/Programs"));
-        }
-    }
-    paths.extend(
-        [shell::user_desktop(), shell::public_desktop()]
-            .into_iter()
-            .flatten(),
-    );
     if settings.common_folders {
         paths.extend(
             [
@@ -62,7 +69,7 @@ fn roots(settings: &LauncherSettings) -> Vec<PathBuf> {
             .flatten(),
         );
     }
-    paths
+    (paths, preferred)
 }
 impl Search {
     fn start(settings: &LauncherSettings) -> std::io::Result<Self> {
@@ -70,7 +77,8 @@ impl Search {
         let (batch_tx, batches) = mpsc::sync_channel(4);
         let (input, queries) = mpsc::channel::<(String, usize)>();
         let (results, output) = mpsc::channel();
-        let paths = roots(settings);
+        let (paths, preferred) = roots(settings);
+        let priority = settings.priority;
         let flag = stop.clone();
         std::thread::Builder::new()
             .name("launcher-files".into())
@@ -117,7 +125,8 @@ impl Search {
                         dirty = true;
                     }
                     if dirty && (done || changed || last.elapsed() >= Duration::from_millis(160)) {
-                        let hits = launcher::find(&index, &query, kind);
+                        let hits =
+                            launcher::find_ranked(&index, &query, kind, priority, &preferred);
                         if results
                             .send(Response {
                                 query: query.clone(),
@@ -143,6 +152,7 @@ impl Search {
             kind: 0,
             hits: vec![],
             selected: 0,
+            user_selected: false,
         })
     }
     fn render(&self) {
@@ -150,7 +160,8 @@ impl Search {
             .hits
             .iter()
             .map(|h| SearchResult {
-                name: h.name.clone(),
+                name: h.label().to_owned(),
+                icon_path: Some(h.path.clone()),
                 detail: format!(
                     "{}  ·  {}",
                     launcher::TYPES.get(h.kind).unwrap_or(&"文件"),
@@ -179,6 +190,7 @@ impl Search {
         self.kind = kind;
         self.hits.clear();
         self.selected = 0;
+        self.user_selected = false;
         peek_search::set_scope(self.kind, "正在搜索…");
         self.render();
         let _ = self.input.send((self.query.clone(), self.kind));
@@ -192,11 +204,15 @@ impl Search {
         else {
             return;
         };
-        self.selected = self
-            .hits
-            .get(self.selected)
-            .and_then(|prev| r.hits.iter().position(|h| h.path == prev.path))
-            .unwrap_or(0);
+        // A later scan batch may have a better first hit. Only pin explicit navigation.
+        self.selected = if self.user_selected {
+            self.hits
+                .get(self.selected)
+                .and_then(|prev| r.hits.iter().position(|h| h.path == prev.path))
+                .unwrap_or(0)
+        } else {
+            0
+        };
         self.hits = r.hits;
         let status = if !r.done {
             "搜索中…"
@@ -214,6 +230,7 @@ impl Search {
     }
     pub(super) fn step(&mut self, step: i32) {
         if !self.hits.is_empty() {
+            self.user_selected = true;
             self.selected =
                 (self.selected as i32 + step).rem_euclid(self.hits.len() as i32) as usize;
             self.render();
