@@ -74,6 +74,9 @@ fn is_transport_error(code: ErrorCode) -> bool {
 pub fn run(ctx: &Ctx, command: Command) -> Result<Reply, IpcError> {
     match command {
         Command::Status => ctx.call(Method::StatusGet),
+        Command::Battery => ctx.call(Method::BatteryGet),
+        Command::ClipboardStatus => ctx.call(Method::ClipboardStatus),
+        Command::Capture => ctx.call(Method::CaptureStart),
         Command::Quit => ctx.call(Method::AppQuit),
         Command::Monitor {
             cmd: MonitorCmd::List,

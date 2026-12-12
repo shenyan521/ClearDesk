@@ -46,6 +46,12 @@ pub enum Command {
     Status,
     /// Save the current layout and exit cleanly (used before an installer update)
     Quit,
+    /// Read cached peripheral battery levels
+    Battery,
+    /// Show whether clipboard recording is enabled or paused
+    ClipboardStatus,
+    /// Open the interactive capture overlay without returning image data
+    Capture,
     /// Monitors
     Monitor {
         #[command(subcommand)]

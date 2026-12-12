@@ -37,6 +37,24 @@ pub const COMMANDS: &[Entry] = &[
         "cleardesk-cli status"
     ),
     entry!(
+        "battery",
+        Some("battery.get"),
+        "Read cached peripheral battery levels",
+        "cleardesk-cli battery"
+    ),
+    entry!(
+        "clipboard-status",
+        Some("clipboard.status"),
+        "Show recording and pause flags without reading clipboard contents",
+        "cleardesk-cli clipboard-status"
+    ),
+    entry!(
+        "capture",
+        Some("capture.start"),
+        "Request interactive screen selection without returning image data",
+        "cleardesk-cli capture"
+    ),
+    entry!(
         "monitor list",
         Some("monitors.list"),
         "Connected monitors: id, rect, workArea, dpi, primary",
